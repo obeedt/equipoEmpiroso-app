@@ -1,54 +1,83 @@
 {% extends "base.html" %}
+{% from "_componentes.html" import icono, paleta, etiqueta %}
 {% block titulo %}{{ evento.artista }} · Empiroso Boletos{% endblock %}
 {% block contenido %}
-<p class="sub"><a href="/">← Todos los conciertos</a></p>
-<h1>{{ evento.artista }}</h1>
-<p class="sub">{{ evento.nombre }} · {{ evento.fecha | fecha }} · {{ evento.recinto }}, {{ evento.ciudad }}</p>
+{% set pct = evento.porcentaje_vendido | float %}
+<section class="portada">
+  <div class="cartel {{ paleta(evento.genero) }} f{{ evento.id % 4 }}">
+    <div class="contenido-portada">
+      <a class="volver" href="/">{{ icono("flecha-izq") }}Todos los conciertos</a>
+      <div class="etiquetas">
+        <span class="chip">{{ evento.genero }}</span>{{ etiqueta(evento) }}
+      </div>
+      <h1>{{ evento.artista }}</h1>
+      {% if evento.nombre != evento.artista %}<p class="gira">{{ evento.nombre }}</p>{% endif %}
+      <div class="datos">
+        <span>{{ icono("calendario") }}{{ evento.fecha | fecha }}</span>
+        <span>{{ icono("ubicacion") }}{{ evento.recinto }}, {{ evento.ciudad }}</span>
+      </div>
+    </div>
+  </div>
+</section>
 
-{% if error %}<div class="error">{{ error }}</div>{% endif %}
+<div class="contenedor">
+  <div class="compra-layout">
+    <section aria-labelledby="t-acerca">
+      <h2 id="t-acerca" class="subtitulo">Acerca del concierto</h2>
+      <p class="descripcion">{{ evento.descripcion }}</p>
 
-<div class="dos">
-  <section>
-    <p>{{ evento.descripcion }}</p>
-    <h2>Secciones</h2>
-    <table>
-      <thead><tr><th>Sección</th><th>Precio</th><th>Disponibles</th></tr></thead>
-      <tbody>
+      <div class="medidor">
+        <div class="vendido" role="img" aria-label="{{ evento.porcentaje_vendido }} % vendido"><span style="width: {{ pct }}%"></span></div>
+        <small>{{ evento.porcentaje_vendido }} % vendido · Aforo de {{ "{:,}".format(evento.capacidad) }} personas
+          · {{ "{:,}".format(evento.disponibles) }} boletos disponibles</small>
+      </div>
+
+      <h2 class="subtitulo separado">Secciones y precios</h2>
+      <div class="secciones" role="list">
         {% for s in evento.secciones %}
-        <tr>
-          <td><strong>{{ s.seccion }}</strong></td>
-          <td>{{ s.precio | dinero }}</td>
-          <td>{% if s.disponibles == 0 %}Agotado{% else %}{{ "{:,}".format(s.disponibles) }} de {{ "{:,}".format(s.total) }}{% endif %}</td>
-        </tr>
+        <div class="opcion{{ ' agotada' if s.disponibles == 0 }}" role="listitem">
+          <div class="tarjeta-opcion">
+            <b>{{ s.seccion }}</b>
+            <span class="precio-opcion">{{ s.precio | dinero }}</span>
+            <small>{% if s.disponibles == 0 %}Agotado{% else %}{{ "{:,}".format(s.disponibles) }} de {{ "{:,}".format(s.total) }} disponibles{% endif %}</small>
+          </div>
+        </div>
         {% endfor %}
-      </tbody>
-    </table>
-    <p class="meta">Aforo: {{ "{:,}".format(evento.capacidad) }} · {{ evento.porcentaje_vendido }} % vendido</p>
-  </section>
+      </div>
+    </section>
 
-  <aside class="panel">
-    <h2 style="margin-top:0">Comprar boletos</h2>
-    {% if evento.disponibles == 0 %}
-      <p>Este concierto está agotado.</p>
-    {% else %}
-    <form class="compra" method="post" action="/carrito">
-      <input type="hidden" name="evento_id" value="{{ evento.id }}">
-      <label>Sección
-        <select name="seccion" required>
+    <aside class="caja pegajosa" aria-labelledby="t-comprar">
+      <h2 id="t-comprar">Comprar boletos</h2>
+      {% if error %}<div class="mensaje error" role="alert">{{ icono("alerta") }}<span>{{ error }}</span></div>{% endif %}
+      {% if evento.disponibles == 0 %}
+        <p>Este concierto está agotado.</p>
+        <a class="boton morado" href="/">Ver otros conciertos</a>
+      {% else %}
+      <form method="post" action="/carrito">
+        <input type="hidden" name="evento_id" value="{{ evento.id }}">
+        <fieldset class="secciones">
+          <legend>Elige tu sección</legend>
           {% for s in evento.secciones if s.disponibles > 0 %}
-          <option value="{{ s.seccion }}">{{ s.seccion }} · {{ s.precio | dinero }}</option>
+          <label class="opcion">
+            <input type="radio" name="seccion" value="{{ s.seccion }}" {% if loop.first %}checked{% endif %} required>
+            <span class="tarjeta-opcion">
+              <b>{{ s.seccion }}</b>
+              <span class="precio-opcion">{{ s.precio | dinero }}</span>
+              <small>{{ "{:,}".format(s.disponibles) }} disponibles</small>
+            </span>
+          </label>
           {% endfor %}
-        </select>
-      </label>
-      <label>Boletos
-        <select name="cantidad">
-          {% for n in range(1, 11) %}<option value="{{ n }}" {% if n == 2 %}selected{% endif %}>{{ n }}</option>{% endfor %}
-        </select>
-      </label>
-      <button type="submit">Apartar los mejores lugares</button>
-      <p class="meta">Los lugares quedan apartados 10 minutos mientras pagas.</p>
-    </form>
-    {% endif %}
-  </aside>
+        </fieldset>
+        <label class="campo-form">Boletos
+          <select name="cantidad">
+            {% for n in range(1, 11) %}<option value="{{ n }}" {% if n == 2 %}selected{% endif %}>{{ n }} boleto{{ "s" if n > 1 }}</option>{% endfor %}
+          </select>
+        </label>
+        <button class="boton grande" type="submit">{{ icono("boleto") }}Apartar los mejores lugares</button>
+        <p class="nota">{{ icono("reloj") }}<span>Los lugares quedan apartados 10 minutos mientras pagas.</span></p>
+      </form>
+      {% endif %}
+    </aside>
+  </div>
 </div>
 {% endblock %}

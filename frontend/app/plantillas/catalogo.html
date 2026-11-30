@@ -1,38 +1,150 @@
 {% extends "base.html" %}
-{% block contenido %}
-<h1>Próximos conciertos</h1>
-<p class="sub">Elige tu concierto, tu sección y cuántos boletos quieres: te apartamos los mejores lugares disponibles.</p>
+{% from "_componentes.html" import icono, cartel, tarjeta, paleta, etiqueta %}
+{% block clase_encabezado %} con-buscador{% endblock %}
 
-<form class="filtros" method="get" action="/">
-  <select name="ciudad" onchange="this.form.submit()" aria-label="Ciudad">
-    <option value="">Todas las ciudades</option>
-    {% for c in ciudades %}<option value="{{ c }}" {% if c == ciudad %}selected{% endif %}>{{ c }}</option>{% endfor %}
-  </select>
-  <select name="genero" onchange="this.form.submit()" aria-label="Género">
-    <option value="">Todos los géneros</option>
-    {% for g in generos %}<option value="{{ g }}" {% if g == genero %}selected{% endif %}>{{ g }}</option>{% endfor %}
-  </select>
-  <noscript><button type="submit">Filtrar</button></noscript>
+{% block buscador %}
+<form class="buscador" method="get" action="/" role="search" aria-label="Buscar conciertos">
+  <div class="campo">
+    {{ icono("ubicacion") }}
+    <label>Ciudad
+      <select name="ciudad">
+        <option value="">Todo México</option>
+        {% for c in ciudades %}<option value="{{ c }}" {% if c == ciudad %}selected{% endif %}>{{ c }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <div class="campo">
+    {{ icono("musica") }}
+    <label>Género
+      <select name="genero">
+        <option value="">Todos los géneros</option>
+        {% for g in generos %}<option value="{{ g }}" {% if g == genero %}selected{% endif %}>{{ g }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <div class="campo">
+    {{ icono("buscar") }}
+    <label>Buscar
+      <input type="search" name="q" value="{{ q }}" placeholder="Artista, concierto o recinto" autocomplete="off">
+    </label>
+  </div>
+  <div class="accion"><button class="boton" type="submit">Buscar</button></div>
 </form>
+{% endblock %}
 
-{% if not eventos %}
-  <p class="sub">No hay conciertos con esos filtros.</p>
+{% block contenido %}
+{% if filtrando %}
+{# ── Resultados de una búsqueda ─────────────────────────────────── #}
+<section class="banda primera">
+  <div class="contenedor">
+    <div class="resultados-encabezado">
+      <div class="titulo-seccion" style="margin:0">
+        <div>
+          <h2>{{ eventos | length }} concierto{{ "s" if eventos | length != 1 }}</h2>
+          <p>{% if q %}para «{{ q }}» {% endif %}{% if genero %}· {{ genero }} {% endif %}{% if ciudad %}· {{ ciudad }}{% endif %}</p>
+        </div>
+      </div>
+      <a class="filtro-activo" href="/">{{ icono("cerrar") }}Quitar filtros</a>
+    </div>
+    {% if eventos %}
+      <div class="rejilla">{% for e in eventos %}{{ tarjeta(e) }}{% endfor %}</div>
+    {% else %}
+      <div class="vacio">
+        <h3>No hay conciertos con esos filtros.</h3>
+        <p class="texto-suave">Prueba con otra ciudad, otro género o una búsqueda más corta.</p>
+        <a class="boton morado" href="/">Ver todos los conciertos</a>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+{% else %}
+{# ── Portada ────────────────────────────────────────────────────── #}
+<section class="banda oscura primera" aria-labelledby="t-destacados">
+  <div class="contenedor">
+    <div class="titulo-seccion">
+      <div>
+        <h2 id="t-destacados">Lo más vendido</h2>
+        <p>Los conciertos que se están agotando. No te quedes fuera.</p>
+      </div>
+    </div>
+    <div class="mosaico">
+      {% for e in destacados %}
+      <a href="/evento/{{ e.id }}" class="{{ 'principal' if loop.first }}">
+        {{ cartel(e) }}
+        <div class="pie">
+          {% if loop.first %}
+            <div><strong>{{ e.nombre }}</strong>{{ e.fecha | fecha_corta }} · {{ e.recinto }}</div>
+            <span class="desde">Desde {{ e.precio_base | dinero }}</span>
+          {% else %}
+            <strong>{{ e.recinto }}</strong>{{ e.fecha | fecha_corta }}
+          {% endif %}
+        </div>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="banda" id="proximas" aria-labelledby="t-proximas">
+  <div class="contenedor">
+    <div class="titulo-seccion">
+      <div>
+        <h2 id="t-proximas">Próximas fechas</h2>
+        <p>Lo que viene en el calendario.</p>
+      </div>
+      <div class="flechas">
+        <button class="flecha" type="button" data-fila="fila-proximas" data-dir="-1" aria-label="Anteriores">{{ icono("flecha-izq") }}</button>
+        <button class="flecha" type="button" data-fila="fila-proximas" data-dir="1" aria-label="Siguientes">{{ icono("flecha-der") }}</button>
+      </div>
+    </div>
+    <div class="fila" id="fila-proximas">
+      {% for e in proximos %}{{ tarjeta(e) }}{% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="banda" id="generos" aria-labelledby="t-generos" style="padding-top:0">
+  <div class="contenedor">
+    <div class="titulo-seccion">
+      <div>
+        <h2 id="t-generos">Explora por género</h2>
+        <p>Del rock alternativo a la cumbia: encuentra tu sonido.</p>
+      </div>
+    </div>
+    <div class="generos">
+      {% for g in generos %}
+      {% set n = eventos | selectattr("genero", "equalto", g) | list | length %}
+      <a class="{{ paleta(g) }}" href="/?genero={{ g | urlencode }}">
+        <span>{{ g }}<small>{{ n }} concierto{{ "s" if n != 1 }}</small></span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="banda" id="todos" aria-labelledby="t-todos" style="padding-top:0">
+  <div class="contenedor">
+    <div class="titulo-seccion">
+      <div>
+        <h2 id="t-todos">Todos los conciertos</h2>
+        <p>{{ eventos | length }} fechas en {{ ciudades | length }} ciudades, de la más cercana a la más lejana.</p>
+      </div>
+    </div>
+    <div class="rejilla">{% for e in eventos %}{{ tarjeta(e) }}{% endfor %}</div>
+  </div>
+</section>
 {% endif %}
+{% endblock %}
 
-<div class="rejilla">
-  {% for e in eventos %}
-  {% set pct = e.porcentaje_vendido | float %}
-  <a class="tarjeta" href="/evento/{{ e.id }}">
-    {% if e.disponibles == 0 %}<span class="chip agotado">Agotado</span>
-    {% elif pct >= 90 %}<span class="chip caliente">¡Últimos boletos!</span>
-    {% else %}<span class="chip">{{ e.genero }}</span>{% endif %}
-    <div class="artista">{{ e.artista }}</div>
-    <div>{{ e.nombre }}</div>
-    <div class="meta">{{ e.fecha | fecha }}</div>
-    <div class="meta">{{ e.recinto }} · {{ e.ciudad }}</div>
-    <div class="barra" title="{{ e.porcentaje_vendido }} % vendido"><div style="width: {{ pct }}%"></div></div>
-    <div class="precio">Desde {{ e.precio_base | dinero }}</div>
-  </a>
-  {% endfor %}
-</div>
+{% block scripts %}
+<script>
+  // Flechas de la fila "Próximas fechas" (sin JavaScript, la fila se desliza igual)
+  document.querySelectorAll(".flecha").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var fila = document.getElementById(b.dataset.fila);
+      fila.scrollBy({ left: Number(b.dataset.dir) * fila.clientWidth * 0.9, behavior: "smooth" });
+    });
+  });
+</script>
 {% endblock %}

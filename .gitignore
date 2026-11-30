@@ -7,3 +7,5 @@ admin.conf
 .env
 *secret*.yaml
 !*sealed*secret*.yaml
+# Python (pruebas y vista previa local)
+__pycache__/

@@ -18,6 +18,7 @@ Se arranca con:  uvicorn --factory app.main:crear_app
 import logging
 import random
 import time
+import unicodedata
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -60,6 +61,40 @@ def hora(valor) -> str:
     return f"{datetime.fromisoformat(str(valor)):%H:%M}"
 
 
+def fecha_corta(valor) -> str:
+    """'2027-01-23T21:00:00-06:00' → 'sáb 23 ene · 21:00' (tarjetas)."""
+    f = datetime.fromisoformat(str(valor))
+    return f"{DIAS[f.weekday()]} {f.day} {MESES[f.month - 1]} · {f:%H:%M}"
+
+
+def dia(valor) -> str:
+    return f"{datetime.fromisoformat(str(valor)).day:02d}"
+
+
+def mes(valor) -> str:
+    return MESES[datetime.fromisoformat(str(valor)).month - 1]
+
+
+def cuando(valor, ahora: datetime | None = None) -> str:
+    """'Hoy', 'Mañana' o 'Esta semana' si el concierto es pronto; si no, ''.
+    Se compara en la zona horaria del recinto."""
+    f = datetime.fromisoformat(str(valor))
+    hoy = (ahora or datetime.now(f.tzinfo)).astimezone(f.tzinfo).date()
+    dias = (f.date() - hoy).days
+    if dias == 0:
+        return "Hoy"
+    if dias == 1:
+        return "Mañana"
+    if 1 < dias <= 7:
+        return "Esta semana"
+    return ""
+
+
+def sin_acentos(texto: str) -> str:
+    normal = unicodedata.normalize("NFD", texto.casefold())
+    return "".join(c for c in normal if unicodedata.category(c) != "Mn")
+
+
 def trace_id_actual() -> str | None:
     contexto = trace.get_current_span().get_span_context()
     return format(contexto.trace_id, "032x") if contexto.is_valid else None
@@ -79,7 +114,8 @@ def crear_app(config: Config | None = None, transporte=None) -> FastAPI:
     backends = Backends(config, llamadas, transporte)
 
     plantillas = Jinja2Templates(directory=Path(__file__).parent / "plantillas")
-    plantillas.env.filters.update(dinero=dinero, fecha=fecha, hora=hora)
+    plantillas.env.filters.update(dinero=dinero, fecha=fecha, hora=hora, fecha_corta=fecha_corta,
+                                  dia=dia, mes=mes, cuando=cuando)
     plantillas.env.globals.update(version=config.version, banner=config.banner)
 
     @asynccontextmanager
@@ -142,15 +178,28 @@ def crear_app(config: Config | None = None, transporte=None) -> FastAPI:
 
     # ── Catálogo ─────────────────────────────────────────────────────
     @app.get("/", response_class=HTMLResponse)
-    def catalogo(request: Request, ciudad: str | None = None, genero: str | None = None):
+    def catalogo(request: Request, ciudad: str | None = None, genero: str | None = None,
+                 q: str | None = None):
         falla_inyectada()
-        eventos = backends.llamar("svc-eventos", "GET", "/eventos").json()
+        eventos = sorted(backends.llamar("svc-eventos", "GET", "/eventos").json(), key=lambda e: e["fecha"])
         ciudades = sorted({e["ciudad"] for e in eventos})
         generos = sorted({e["genero"] for e in eventos})
-        visibles = [e for e in eventos if ciudad in (None, "", e["ciudad"]) and genero in (None, "", e["genero"])]
+        busqueda = sin_acentos((q or "").strip())
+
+        def coincide(e: dict) -> bool:
+            texto = sin_acentos(" ".join((e["artista"], e["nombre"], e["recinto"], e["ciudad"], e["genero"])))
+            return (ciudad in (None, "", e["ciudad"]) and genero in (None, "", e["genero"])
+                    and busqueda in texto)
+
+        visibles = [e for e in eventos if coincide(e)]
+        con_boletos = [e for e in eventos if e["disponibles"] > 0]
         return pagina(request, "catalogo.html", {
             "eventos": visibles, "ciudades": ciudades, "generos": generos,
-            "ciudad": ciudad or "", "genero": genero or "",
+            "ciudad": ciudad or "", "genero": genero or "", "q": (q or "").strip(),
+            "filtrando": bool(ciudad or genero or busqueda),
+            # Portada: los más vendidos (mosaico) y las fechas más cercanas
+            "destacados": sorted(con_boletos, key=lambda e: float(e["porcentaje_vendido"]), reverse=True)[:5],
+            "proximos": con_boletos[:10],
         })
 
     @app.get("/evento/{evento_id}", response_class=HTMLResponse)

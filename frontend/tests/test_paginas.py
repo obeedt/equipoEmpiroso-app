@@ -110,3 +110,38 @@ def test_banner_y_version():
     with TestClient(app) as c:
         texto = c.get("/").text
         assert "¡Preventa Rels B!" in texto and "versión abc1234" in texto
+
+
+def test_formatos_de_tarjeta():
+    from datetime import datetime, timedelta, timezone
+
+    from app.main import cuando, dia, fecha_corta, mes, sin_acentos
+    assert fecha_corta("2027-01-23T21:00:00-06:00") == "sáb 23 ene · 21:00"
+    assert dia("2027-01-09T20:30:00-06:00") == "09" and mes("2027-01-09T20:30:00-06:00") == "ene"
+    ahora = datetime(2026, 12, 1, 12, 0, tzinfo=timezone(timedelta(hours=-6)))
+    assert cuando("2026-12-01T21:00:00-06:00", ahora) == "Hoy"
+    assert cuando("2026-12-02T21:00:00-06:00", ahora) == "Mañana"
+    assert cuando("2026-12-04T21:00:00-06:00", ahora) == "Esta semana"
+    assert cuando("2027-01-23T21:00:00-06:00", ahora) == ""
+    assert sin_acentos("Ciudad de MÉXICO") == "ciudad de mexico"
+
+
+def test_busqueda_por_texto(cliente):
+    r = cliente.get("/?q=enjámbre")                            # sin importar acentos ni mayúsculas
+    assert r.status_code == 200
+    assert "Enjambre" in r.text and "Humbe" not in r.text
+    assert "1 concierto" in r.text
+    vacio = cliente.get("/?q=nadie-toca-aqui")
+    assert "No hay conciertos con esos filtros." in vacio.text
+
+
+def test_portada_con_secciones(cliente):
+    texto = cliente.get("/").text
+    assert "Lo más vendido" in texto and "Próximas fechas" in texto and "Explora por género" in texto
+    assert 'href="/?genero=Rock%20alternativo"' in texto
+
+
+def test_secciones_agotadas_no_se_ofrecen(cliente):
+    texto = cliente.get("/evento/1").text
+    assert 'name="seccion" value="Preferente"' in texto
+    assert 'name="seccion" value="General"' not in texto         # General está agotado

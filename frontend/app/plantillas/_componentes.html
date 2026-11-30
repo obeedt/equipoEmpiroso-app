@@ -1,0 +1,67 @@
+{# Piezas que comparten las páginas de la tienda #}
+
+{# Íconos SVG de trazo (decorativos: aria-hidden; el texto de al lado dice qué son) #}
+{% macro icono(nombre) -%}
+<svg class="icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+{%- if nombre == "ubicacion" -%}<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>
+{%- elif nombre == "musica" -%}<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>
+{%- elif nombre == "buscar" -%}<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>
+{%- elif nombre == "carrito" -%}<path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6.2"/><circle cx="10" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/>
+{%- elif nombre == "calendario" -%}<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>
+{%- elif nombre == "reloj" -%}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+{%- elif nombre == "boleto" -%}<path d="M3 8a2 2 0 0 0 0 4v0a2 2 0 0 1 0 4v2h18v-2a2 2 0 0 1 0-4 2 2 0 0 0 0-4V6H3z"/><path d="M14 6v12" stroke-dasharray="2 2.5"/>
+{%- elif nombre == "flecha-izq" -%}<path d="M15 5l-7 7 7 7"/>
+{%- elif nombre == "flecha-der" -%}<path d="M9 5l7 7-7 7"/>
+{%- elif nombre == "palomita" -%}<path d="m5 12.5 4.5 4.5L19 7.5"/>
+{%- elif nombre == "cerrar" -%}<path d="M6 6l12 12M18 6 6 18"/>
+{%- elif nombre == "alerta" -%}<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.5"/>
+{%- elif nombre == "fuego" -%}<path d="M12 21c4 0 7-2.7 7-6.6 0-3.4-2.3-5.6-3.6-7.4-.4 2-1.5 3.2-2.8 3.8C12.9 7.4 11 4.6 8.6 3c.3 3-2.4 5.3-3.4 7.7A6.8 6.8 0 0 0 5 14.4C5 18.3 8 21 12 21z"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+
+{# Familia de color según el género (los carteles y las tarjetas de género) #}
+{% macro paleta(genero) -%}
+{%- if "Pop" in genero -%}g-pop
+{%- elif "Rock" in genero or "rock" in genero or genero == "Ska" -%}g-rock
+{%- elif genero in ("Grupera", "Regional mexicano", "Cumbia") -%}g-regional
+{%- elif "Urbano" in genero -%}g-urbano
+{%- elif "Electr" in genero -%}g-electro
+{%- else -%}g-otro{%- endif -%}
+{%- endmacro %}
+
+{# Etiqueta de estado: agotado, últimos boletos o qué tan pronto es #}
+{% macro etiqueta(e) -%}
+{%- set pct = e.porcentaje_vendido | float -%}
+{%- set pronto = e.fecha | cuando -%}
+{%- if e.disponibles == 0 -%}<span class="chip agotado">Agotado</span>
+{%- elif pct >= 90 -%}<span class="chip caliente">{{ icono("fuego") }}¡Últimos boletos!</span>
+{%- elif pronto -%}<span class="chip pronto">{{ pronto }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# "Cartel" del concierto: degradado por género + una de 4 figuras según el id #}
+{% macro cartel(e, mostrar_nombre=true, mostrar_etiqueta=true) -%}
+<div class="cartel {{ paleta(e.genero) }} f{{ e.id % 4 }}">
+  <span class="arriba"><span class="genero">{{ e.genero }}</span>{% if mostrar_etiqueta %}{{ etiqueta(e) }}{% endif %}</span>
+  {%- if mostrar_nombre %}<span class="nombre">{{ e.artista }}</span>{% endif %}
+</div>
+{%- endmacro %}
+
+{# Tarjeta de concierto (rejilla y fila deslizable) #}
+{% macro tarjeta(e) -%}
+{%- set pct = e.porcentaje_vendido | float -%}
+<a class="tarjeta" href="/evento/{{ e.id }}">
+  {{ cartel(e) }}
+  <div class="cuerpo">
+    <span class="cuando">{{ e.fecha | fecha_corta }}</span>
+    <span class="artista">{{ e.nombre if e.nombre != e.artista else e.artista }}</span>
+    <span class="lugar">{{ e.recinto }} · {{ e.ciudad }}</span>
+    <div class="vendido" role="img" aria-label="{{ e.porcentaje_vendido }} % vendido"><span style="width: {{ pct }}%"></span></div>
+    <div class="abajo">
+      <span class="precio">Desde {{ e.precio_base | dinero }}</span>
+      <span class="texto-suave">{{ e.porcentaje_vendido }} % vendido</span>
+    </div>
+  </div>
+</a>
+{%- endmacro %}
