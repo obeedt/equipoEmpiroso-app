@@ -36,7 +36,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-50 pruebas en total (10 + 15 + 12 + 13), sin base de datos ni otros servicios.
+57 pruebas en total (10 + 15 + 12 + 20), sin base de datos ni otros servicios.
 
 ## Flujo
 

@@ -22,12 +22,13 @@
 
 {# Familia de color según el género (los carteles y las tarjetas de género) #}
 {% macro paleta(genero) -%}
-{%- if "Pop" in genero -%}g-pop
-{%- elif "Rock" in genero or "rock" in genero or genero == "Ska" -%}g-rock
-{%- elif genero in ("Grupera", "Regional mexicano", "Cumbia") -%}g-regional
-{%- elif "Urbano" in genero -%}g-urbano
-{%- elif "Electr" in genero -%}g-electro
-{%- else -%}g-otro{%- endif -%}
+{%- set colores = {
+      "Pop": "rosa", "Pop urbano": "azul", "Pop electrónico": "lila", "Pop folk": "durazno",
+      "Rock": "indigo", "Rock alternativo": "rojo", "Rock psicodélico": "lima", "Rap rock": "magenta",
+      "Ska": "menta", "Electrónica": "cian", "Urbano": "naranja",
+      "Grupera": "amarillo", "Regional mexicano": "verde", "Cumbia": "turquesa",
+   } -%}
+g-{{ colores.get(genero, "amarillo") }}
 {%- endmacro %}
 
 {# Etiqueta de estado: agotado, últimos boletos o qué tan pronto es #}

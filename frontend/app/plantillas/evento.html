@@ -3,6 +3,9 @@
 {% block titulo %}{{ evento.artista }} · Empiroso Boletos{% endblock %}
 {% block contenido %}
 {% set pct = evento.porcentaje_vendido | float %}
+{# Al abrir la página queda elegida la primera sección con lugares, con 2 boletos #}
+{% set ns = namespace(primera=none) %}
+{% for s in evento.secciones %}{% if s.disponibles > 0 and ns.primera is none %}{% set ns.primera = s.seccion %}{% endif %}{% endfor %}
 <section class="portada">
   <div class="cartel {{ paleta(evento.genero) }} f{{ evento.id % 4 }}">
     <div class="contenido-portada">
@@ -22,62 +25,185 @@
 
 <div class="contenedor">
   <div class="compra-layout">
-    <section aria-labelledby="t-acerca">
-      <h2 id="t-acerca" class="subtitulo">Acerca del concierto</h2>
-      <p class="descripcion">{{ evento.descripcion }}</p>
-
+    <section aria-labelledby="t-secciones">
+      <p class="descripcion">{{ evento.descripcion }} Aforo de {{ "{:,}".format(evento.capacidad) }} personas · {{ evento.porcentaje_vendido }} % vendido.</p>
       <div class="medidor">
         <div class="vendido" role="img" aria-label="{{ evento.porcentaje_vendido }} % vendido"><span style="width: {{ pct }}%"></span></div>
-        <small>{{ evento.porcentaje_vendido }} % vendido · Aforo de {{ "{:,}".format(evento.capacidad) }} personas
-          · {{ "{:,}".format(evento.disponibles) }} boletos disponibles</small>
       </div>
 
-      <h2 class="subtitulo separado">Secciones y precios</h2>
-      <div class="secciones" role="list">
+      <h2 id="t-secciones" class="subtitulo separado">Elige tu sección</h2>
+      {% if evento.disponibles > 0 %}
+      <p class="pista">Puedes elegir una o varias secciones; en <strong>Tu compra</strong> decides cuántos boletos de cada una.</p>
+      {% endif %}
+      <div class="lista-secciones" role="group" aria-labelledby="t-secciones">
         {% for s in evento.secciones %}
-        <div class="opcion{{ ' agotada' if s.disponibles == 0 }}" role="listitem">
-          <div class="tarjeta-opcion">
-            <b>{{ s.seccion }}</b>
-            <span class="precio-opcion">{{ s.precio | dinero }}</span>
-            <small>{% if s.disponibles == 0 %}Agotado{% else %}{{ "{:,}".format(s.disponibles) }} de {{ "{:,}".format(s.total) }} disponibles{% endif %}</small>
-          </div>
-        </div>
+        {% set agotada = s.disponibles == 0 %}
+        <button type="button" class="fila-seccion s{{ loop.index0 % 4 }}{{ ' agotada' if agotada }}"
+                data-seccion="{{ s.seccion }}" aria-pressed="{{ 'true' if s.seccion == ns.primera else 'false' }}"
+                {% if agotada %}aria-disabled="true"{% endif %}>
+          <span class="letra" aria-hidden="true">{{ s.seccion[:1] }}</span>
+          <span class="info">
+            <span class="nombre">{{ s.seccion }}<span class="marca-elegida">{{ icono("palomita") }}</span></span>
+            <span class="quedan">{% if agotada %}Agotado{% else %}{{ "{:,}".format(s.disponibles) }} de {{ "{:,}".format(s.total) }} disponibles{% endif %}</span>
+          </span>
+          <span class="costo">{{ s.precio | dinero }}</span>
+        </button>
         {% endfor %}
       </div>
+      <p class="aviso-boletos" id="aviso-agotada" role="status" hidden></p>
     </section>
 
-    <aside class="caja pegajosa" aria-labelledby="t-comprar">
-      <h2 id="t-comprar">Comprar boletos</h2>
+    <aside class="caja pegajosa panel-compra" aria-labelledby="t-compra">
+      <div class="cab-compra">
+        <h2 id="t-compra">Tu compra</h2>
+        {% if evento.disponibles > 0 %}<span class="admite">Admite <span id="admite">0</span></span>{% endif %}
+      </div>
       {% if error %}<div class="mensaje error" role="alert">{{ icono("alerta") }}<span>{{ error }}</span></div>{% endif %}
       {% if evento.disponibles == 0 %}
         <p>Este concierto está agotado.</p>
-        <a class="boton morado" href="/">Ver otros conciertos</a>
+        <a class="boton" href="/">Ver otros conciertos</a>
       {% else %}
-      <form method="post" action="/carrito">
+      <form id="compra" method="post" action="/carrito">
         <input type="hidden" name="evento_id" value="{{ evento.id }}">
-        <fieldset class="secciones">
-          <legend>Elige tu sección</legend>
-          {% for s in evento.secciones if s.disponibles > 0 %}
-          <label class="opcion">
-            <input type="radio" name="seccion" value="{{ s.seccion }}" {% if loop.first %}checked{% endif %} required>
-            <span class="tarjeta-opcion">
-              <b>{{ s.seccion }}</b>
-              <span class="precio-opcion">{{ s.precio | dinero }}</span>
-              <small>{{ "{:,}".format(s.disponibles) }} disponibles</small>
-            </span>
-          </label>
-          {% endfor %}
-        </fieldset>
-        <label class="campo-form">Boletos
-          <select name="cantidad">
-            {% for n in range(1, 11) %}<option value="{{ n }}" {% if n == 2 %}selected{% endif %}>{{ n }} boleto{{ "s" if n > 1 }}</option>{% endfor %}
-          </select>
-        </label>
-        <button class="boton grande" type="submit">{{ icono("boleto") }}Apartar los mejores lugares</button>
+        {% for s in evento.secciones if s.disponibles > 0 %}
+        {% set inicial = ([2, s.disponibles] | min) if s.seccion == ns.primera else 0 %}
+        <div class="linea" data-seccion="{{ s.seccion }}" data-precio="{{ s.precio }}" data-disponibles="{{ s.disponibles }}">
+          <input type="hidden" name="seccion" value="{{ s.seccion }}">
+          <div class="linea-cab">
+            <b>{{ s.seccion }}</b>
+            <span>{{ s.precio | dinero }} c/u</span>
+          </div>
+          <div class="linea-ctl">
+            <div class="contador">
+              <button type="button" data-paso="-1" aria-label="Quitar un boleto de {{ s.seccion }}">−</button>
+              <input name="cantidad" type="number" inputmode="numeric" min="0" max="{{ [s.disponibles, 10] | min }}"
+                     value="{{ inicial }}" aria-label="Boletos de {{ s.seccion }}">
+              <button type="button" data-paso="1" aria-label="Agregar un boleto de {{ s.seccion }}">+</button>
+            </div>
+            <span class="subtotal">{{ (s.precio | float * inicial) | dinero }}</span>
+          </div>
+          <p class="aviso-linea" role="status" hidden></p>
+        </div>
+        {% endfor %}
+        <p class="sin-seleccion" hidden>Elige una sección de la lista para empezar.</p>
+        <div class="total-compra" aria-live="polite">
+          <span>Total</span>
+          <strong id="total">—</strong>
+        </div>
+        <p class="aviso-boletos" id="aviso-maximo" role="status" hidden>Puedes apartar hasta 10 boletos por compra.</p>
+        <button class="boton grande boton-negro" type="submit" id="apartar">Apartar los mejores lugares</button>
         <p class="nota">{{ icono("reloj") }}<span>Los lugares quedan apartados 10 minutos mientras pagas.</span></p>
       </form>
       {% endif %}
     </aside>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+{% if evento.disponibles > 0 %}
+<script>
+  // Varias secciones a la vez: cada fila de la lista se enciende o se apaga, y
+  // en "Tu compra" se elige cuántos boletos de cada una (máximo 10 en total y
+  // nunca más de los que quedan). Sin JavaScript, el formulario muestra todas
+  // las secciones con su cantidad y funciona igual.
+  (function () {
+    var MAXIMO = 10;
+    var formato = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+    var lineas = {};
+    document.querySelectorAll(".linea").forEach(function (l) { lineas[l.dataset.seccion] = l; });
+    var filas = document.querySelectorAll(".fila-seccion");
+    var avisoAgotada = document.getElementById("aviso-agotada");
+    var avisoMaximo = document.getElementById("aviso-maximo");
+    var sinSeleccion = document.querySelector(".sin-seleccion");
+    var apartar = document.getElementById("apartar");
+
+    function entrada(l) { return l.querySelector('input[name="cantidad"]'); }
+    function valor(l) { return Math.max(0, Math.round(Number(entrada(l).value) || 0)); }
+    function totalBoletos(excepto) {
+      var n = 0;
+      Object.values(lineas).forEach(function (l) { if (l !== excepto) n += valor(l); });
+      return n;
+    }
+    function fila(seccion) {
+      return document.querySelector('.fila-seccion[data-seccion="' + CSS.escape(seccion) + '"]');
+    }
+    function avisar(p, texto) { p.textContent = texto || ""; p.hidden = !texto; }
+
+    // Deja la cantidad dentro de los límites y avisa si se topó con uno
+    function fijar(l, deseado) {
+      var disponibles = Number(l.dataset.disponibles);
+      var cupo = MAXIMO - totalBoletos(l);
+      var n = Math.max(0, Math.min(deseado, disponibles, cupo));
+      entrada(l).value = n;
+      var aviso = "";
+      if (deseado > disponibles) {
+        aviso = "Ya no quedan más boletos de " + l.dataset.seccion + ": solo hay " + disponibles.toLocaleString("en-US") + ".";
+      }
+      avisar(l.querySelector(".aviso-linea"), aviso);
+      avisar(avisoMaximo, deseado > cupo && deseado <= disponibles ? "Puedes apartar hasta " + MAXIMO + " boletos por compra." : "");
+      return n;
+    }
+
+    function pintar() {
+      var total = 0, boletos = 0, elegidas = 0;
+      Object.values(lineas).forEach(function (l) {
+        var n = valor(l), precio = Number(l.dataset.precio);
+        var activa = n > 0 || fila(l.dataset.seccion).getAttribute("aria-pressed") === "true";
+        l.hidden = !activa;
+        fila(l.dataset.seccion).setAttribute("aria-pressed", activa ? "true" : "false");
+        l.querySelector(".subtotal").textContent = formato.format(precio * n);
+        total += precio * n; boletos += n; if (activa) elegidas++;
+      });
+      document.getElementById("total").textContent = formato.format(total);
+      document.getElementById("admite").textContent = boletos;
+      sinSeleccion.hidden = elegidas > 0;
+      if (boletos < MAXIMO) avisar(avisoMaximo, "");             // ya hay lugar otra vez
+      apartar.disabled = boletos === 0;
+    }
+
+    filas.forEach(function (f) {
+      f.addEventListener("click", function () {
+        var seccion = f.dataset.seccion;
+        if (f.getAttribute("aria-disabled") === "true") {
+          avisar(avisoAgotada, "Ya no quedan boletos de " + seccion + ". Elige otra sección.");
+          return;
+        }
+        avisar(avisoAgotada, "");
+        var l = lineas[seccion];
+        if (f.getAttribute("aria-pressed") === "true") {
+          entrada(l).value = 0;                                  // se quita de la compra
+          avisar(l.querySelector(".aviso-linea"), "");
+          f.setAttribute("aria-pressed", "false");
+        } else {
+          if (totalBoletos(l) >= MAXIMO) {
+            avisar(avisoMaximo, "Puedes apartar hasta " + MAXIMO + " boletos por compra.");
+            return;
+          }
+          f.setAttribute("aria-pressed", "true");
+          fijar(l, 1);
+        }
+        pintar();
+      });
+    });
+
+    Object.values(lineas).forEach(function (l) {
+      l.querySelectorAll("[data-paso]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var n = fijar(l, valor(l) + Number(b.dataset.paso));
+          if (n === 0) fila(l.dataset.seccion).setAttribute("aria-pressed", "false");
+          pintar();
+        });
+      });
+      entrada(l).addEventListener("change", function () {
+        var n = fijar(l, valor(l));
+        if (n === 0) fila(l.dataset.seccion).setAttribute("aria-pressed", "false");
+        pintar();
+      });
+    });
+
+    pintar();
+  })();
+</script>
+{% endif %}
 {% endblock %}

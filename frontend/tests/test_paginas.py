@@ -145,3 +145,26 @@ def test_secciones_agotadas_no_se_ofrecen(cliente):
     texto = cliente.get("/evento/1").text
     assert 'name="seccion" value="Preferente"' in texto
     assert 'name="seccion" value="General"' not in texto         # General está agotado
+
+
+def test_varias_secciones_en_una_compra(cliente, servicios):
+    r = cliente.post("/carrito", data={"evento_id": 1, "seccion": ["VIP", "Preferente"], "cantidad": [1, 2]})
+    assert r.status_code == 303
+    assert len(cliente.cookies.get("reservacion").split(".")) == 2      # una reservación por sección
+    carrito = cliente.get("/carrito").text
+    assert "VIP" in carrito and "Preferente" in carrito and "Tus 3 boletos" in carrito
+    r = cliente.post("/pagar", data={"cliente_nombre": "Ana Prueba", "cliente_email": "ana@ejemplo.com"})
+    assert r.status_code == 303 and r.headers["location"] == "/orden/500,501"
+    assert "Pedidos #500 y #501" in cliente.get("/orden/500,501").text
+
+
+def test_si_una_seccion_falla_no_se_aparta_nada(cliente, servicios):
+    r = cliente.post("/carrito", data={"evento_id": 1, "seccion": ["VIP", "Preferente"], "cantidad": [2, 7]})
+    assert r.status_code == 409 and "quedan 5" in r.text
+    assert all(x["estado"] == "cancelada" for x in servicios.reservaciones.values())   # VIP se liberó
+
+
+def test_sin_boletos_o_demasiados(cliente):
+    assert cliente.post("/carrito", data={"evento_id": 1, "seccion": ["VIP"], "cantidad": [0]}).status_code == 422
+    r = cliente.post("/carrito", data={"evento_id": 1, "seccion": ["VIP", "Preferente"], "cantidad": [6, 5]})
+    assert r.status_code == 422 and "hasta 10 boletos" in r.text

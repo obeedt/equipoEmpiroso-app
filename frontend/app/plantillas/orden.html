@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_componentes.html" import icono %}
-{% block titulo %}Pedido {{ orden.id }} · Empiroso Boletos{% endblock %}
+{% block titulo %}Pedido {{ orden.ids | join(", ") }} · Empiroso Boletos{% endblock %}
 {% block contenido %}
 <div class="contenedor" style="padding-bottom:64px">
   <section class="confirmacion">
@@ -11,7 +11,7 @@
 
   <div class="compra-layout" style="padding-top:8px">
     <section aria-labelledby="t-boletos">
-      <h2 id="t-boletos" class="subtitulo">Pedido #{{ orden.id }}</h2>
+      <h2 id="t-boletos" class="subtitulo">{{ "Pedidos" if orden.ids | length > 1 else "Pedido" }} #{{ orden.ids | join(" y #") }}</h2>
       <p class="descripcion"><strong>{{ orden.artista }}</strong> · {{ orden.evento }}<br>
         <span class="texto-suave">{{ orden.fecha | fecha }} · {{ orden.recinto }}, {{ orden.ciudad }}</span></p>
       {% for a in orden.asientos %}
@@ -29,7 +29,7 @@
 
     <aside class="caja" aria-label="Siguientes pasos">
       <h2>¿Y ahora?</h2>
-      <p>Guarda tu número de pedido: <strong>#{{ orden.id }}</strong>. Presenta tus boletos en la entrada del recinto.</p>
+      <p>Guarda tu{{ "s números" if orden.ids | length > 1 else " número" }} de pedido: <strong>#{{ orden.ids | join(", #") }}</strong>. Presenta tus boletos en la entrada del recinto.</p>
       <a class="boton grande" href="/">Ver más conciertos</a>
     </aside>
   </div>

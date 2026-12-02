@@ -11,17 +11,17 @@ En el clúster: **http://tienda.100.103.221.107.nip.io** (desde la tailnet).
 
 | Ruta | Qué muestra | Llama a |
 |---|---|---|
-| `GET /` | Catálogo con filtros por ciudad y género; "¡Últimos boletos!" arriba del 90 % | svc-eventos |
-| `GET /evento/{id}` | Secciones con precio y lugares; formulario de sección y cantidad | svc-eventos |
-| `POST /carrito` | Aparta los mejores lugares y lleva al carrito | svc-reservaciones |
+| `GET /` | Portada: buscador (ciudad, género y texto), lo más vendido, próximas fechas, géneros y todos los conciertos; "¡Últimos boletos!" arriba del 90 % | svc-eventos |
+| `GET /evento/{id}` | Secciones con precio y lugares; panel "Tu compra" para elegir **una o varias secciones** y cuántos boletos de cada una, con total y avisos de boletos agotados | svc-eventos |
+| `POST /carrito` | Aparta los mejores lugares de cada sección elegida (una reservación por sección, máximo 10 boletos; si una falla, se liberan todas) y lleva al carrito | svc-reservaciones |
 | `GET /carrito` | Asientos, total, cuenta regresiva y formulario de pago | svc-reservaciones, svc-eventos |
 | `POST /carrito/cancelar` | Libera los lugares | svc-reservaciones |
-| `POST /pagar` | Paga y lleva a la confirmación | svc-ordenes |
-| `GET /orden/{id}` | Confirmación del pedido | svc-ordenes |
+| `POST /pagar` | Paga cada reservación del carrito (una orden por sección) y lleva a la confirmación | svc-ordenes |
+| `GET /orden/{id}[,{id}…]` | Confirmación con todos los pedidos de la compra | svc-ordenes |
 | `GET /health`, `/health/vivo`, `/metrics` | Salud y métricas | — |
 
 El carrito vive en dos cookies: `sesion` (identifica el navegador) y
-`reservacion` (la reservación activa).
+`reservacion` (las reservaciones activas, una por sección, separadas por puntos).
 
 ## Trazas y errores
 

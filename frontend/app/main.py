@@ -211,48 +211,87 @@ def crear_app(config: Config | None = None, transporte=None) -> FastAPI:
         return pagina(request, "evento.html", {"evento": respuesta.json()})
 
     # ── Carrito ──────────────────────────────────────────────────────
+    # Se pueden comprar boletos de varias secciones a la vez. svc-reservaciones
+    # aparta una sección por reservación, así que el carrito guarda varias:
+    # la cookie "reservacion" lleva sus ids separados por puntos (la coma no
+    # es válida en una cookie).
+    MAX_BOLETOS = 10            # por compra, sumando todas las secciones
+
+    def ids_del_carrito(request: Request) -> list[str]:
+        return [i for i in (request.cookies.get(COOKIE_RESERVACION) or "").split(".") if i]
+
+    def liberar(ids: list[str]) -> None:
+        for rid in ids:
+            backends.llamar("svc-reservaciones", "DELETE", f"/reservaciones/{rid}")
+
+    def pagina_evento_con_error(request: Request, evento_id: int, mensaje: str, codigo: int):
+        evento_ = backends.llamar("svc-eventos", "GET", f"/eventos/{evento_id}")
+        if evento_.status_code == 404:
+            raise HTTPException(404, "Ese concierto no existe o ya no está a la venta.")
+        return pagina(request, "evento.html", {"evento": evento_.json(), "error": mensaje}, codigo=codigo)
+
     @app.post("/carrito")
-    def agregar_al_carrito(request: Request, evento_id: int = Form(), seccion: str = Form(),
-                           cantidad: int = Form()):
+    def agregar_al_carrito(request: Request, evento_id: int = Form(),
+                           seccion: list[str] = Form(default=[]), cantidad: list[int] = Form(default=[])):
         falla_inyectada()
+        # Pares sección → cantidad; las secciones en 0 no se apartan
+        pedido = [(s, c) for s, c in zip(seccion, cantidad) if c > 0]
+        if not pedido:
+            return pagina_evento_con_error(request, evento_id, "Elige al menos un boleto.", 422)
+        if sum(c for _, c in pedido) > MAX_BOLETOS:
+            return pagina_evento_con_error(
+                request, evento_id, f"Puedes apartar hasta {MAX_BOLETOS} boletos por compra.", 422)
+
         sesion = request.cookies.get(COOKIE_SESION) or uuid.uuid4().hex
         # Si ya había un carrito, se libera antes de apartar lugares nuevos
-        anterior = request.cookies.get(COOKIE_RESERVACION)
-        if anterior:
-            backends.llamar("svc-reservaciones", "DELETE", f"/reservaciones/{anterior}")
-        respuesta = backends.llamar("svc-reservaciones", "POST", "/reservaciones", json={
-            "evento_id": evento_id, "seccion": seccion, "cantidad": cantidad, "sesion": sesion,
-        })
-        if respuesta.status_code != 201:
-            detalle = respuesta.json()
-            if respuesta.status_code == 409:
-                mensaje = (f"Ya no hay {cantidad} lugares juntos en {seccion}: "
-                           f"quedan {detalle.get('disponibles', 0)}. Prueba con menos boletos u otra sección.")
-            else:
-                mensaje = "No se pudo apartar: revisa la sección y la cantidad."
-            evento_ = backends.llamar("svc-eventos", "GET", f"/eventos/{evento_id}")
-            if evento_.status_code == 404:
-                raise HTTPException(404, "Ese concierto no existe o ya no está a la venta.")
-            return pagina(request, "evento.html", {"evento": evento_.json(), "error": mensaje},
-                          codigo=respuesta.status_code)
-        reservacion = respuesta.json()
+        liberar(ids_del_carrito(request))
+
+        apartadas: list[dict] = []
+        for sec, cant in pedido:
+            respuesta = backends.llamar("svc-reservaciones", "POST", "/reservaciones", json={
+                "evento_id": evento_id, "seccion": sec, "cantidad": cant, "sesion": sesion,
+            })
+            if respuesta.status_code != 201:
+                # Todo o nada: se liberan las secciones que sí se habían apartado
+                liberar([r["id"] for r in apartadas])
+                detalle = respuesta.json()
+                if respuesta.status_code == 409:
+                    quedan = detalle.get("disponibles", 0)
+                    mensaje = (f"Ya no quedan boletos de {sec}." if quedan == 0 else
+                               f"Ya no hay {cant} lugares juntos en {sec}: quedan {quedan}. "
+                               "Prueba con menos boletos u otra sección.")
+                else:
+                    mensaje = "No se pudo apartar: revisa las secciones y las cantidades."
+                return pagina_evento_con_error(request, evento_id, mensaje, respuesta.status_code)
+            apartadas.append(respuesta.json())
+
         log.info("Lugares apartados", extra={"datos": {
-            "reservacion_id": reservacion["id"], "evento_id": evento_id,
-            "seccion": seccion, "cantidad": cantidad,
+            "reservaciones": [r["id"] for r in apartadas], "evento_id": evento_id,
+            "secciones": {s: c for s, c in pedido},
         }})
         redireccion = RedirectResponse("/carrito", status_code=303)
         redireccion.set_cookie(COOKIE_SESION, sesion, max_age=30 * 24 * 3600, httponly=True, samesite="lax")
-        redireccion.set_cookie(COOKIE_RESERVACION, reservacion["id"], max_age=3600, httponly=True, samesite="lax")
+        redireccion.set_cookie(COOKIE_RESERVACION, ".".join(r["id"] for r in apartadas),
+                               max_age=3600, httponly=True, samesite="lax")
         return redireccion
 
+    def juntar(partes: list[dict], **extra) -> dict:
+        """Una sola vista de varias reservaciones (u órdenes): suma boletos y total."""
+        total = sum(Decimal(str(p["total"])) for p in partes)
+        return {**partes[0], **extra,
+                "cantidad": sum(p["cantidad"] for p in partes), "total": str(total),
+                "asientos": [a for p in partes for a in p["asientos"]]}
+
     def reservacion_actual(request: Request) -> dict | None:
-        reservacion_id = request.cookies.get(COOKIE_RESERVACION)
-        if not reservacion_id:
+        activas = []
+        for rid in ids_del_carrito(request):
+            respuesta = backends.llamar("svc-reservaciones", "GET", f"/reservaciones/{rid}")
+            if respuesta.status_code == 200 and respuesta.json().get("estado") == "activa":
+                activas.append(respuesta.json())
+        if not activas:
             return None
-        respuesta = backends.llamar("svc-reservaciones", "GET", f"/reservaciones/{reservacion_id}")
-        if respuesta.status_code != 200:
-            return None
-        return respuesta.json()
+        # Vence cuando vence la primera de las secciones apartadas
+        return juntar(activas, expira_en=min(r["expira_en"] for r in activas))
 
     def ver_carrito(request: Request, error: str | None = None, codigo: int = 200,
                     nombre: str = "", email: str = ""):
@@ -272,54 +311,72 @@ def crear_app(config: Config | None = None, transporte=None) -> FastAPI:
 
     @app.post("/carrito/cancelar")
     def cancelar(request: Request):
-        reservacion_id = request.cookies.get(COOKIE_RESERVACION)
-        if reservacion_id:
-            backends.llamar("svc-reservaciones", "DELETE", f"/reservaciones/{reservacion_id}")
-            log.info("Carrito cancelado", extra={"datos": {"reservacion_id": reservacion_id}})
+        ids = ids_del_carrito(request)
+        if ids:
+            liberar(ids)
+            log.info("Carrito cancelado", extra={"datos": {"reservaciones": ids}})
         redireccion = RedirectResponse("/", status_code=303)
         redireccion.delete_cookie(COOKIE_RESERVACION)
         return redireccion
 
     # ── Pago ─────────────────────────────────────────────────────────
+    # Una orden por cada sección apartada; la confirmación las muestra juntas
+    # en /orden/<id>,<id>...
     @app.post("/pagar")
     def pagar(request: Request, cliente_nombre: str = Form(), cliente_email: str = Form()):
         falla_inyectada()
-        reservacion_id = request.cookies.get(COOKIE_RESERVACION)
-        if not reservacion_id:
+        ids = ids_del_carrito(request)
+        if not ids:
             return RedirectResponse("/carrito", status_code=303)
-        respuesta = backends.llamar("svc-ordenes", "POST", "/ordenes", json={
-            "reservacion_id": reservacion_id, "cliente_nombre": cliente_nombre, "cliente_email": cliente_email,
-        })
-        if respuesta.status_code == 201:
-            orden = respuesta.json()
-            log.info("Compra completada", extra={"datos": {
-                "orden_id": orden["id"], "evento_id": orden["evento_id"],
-                "cantidad": orden["cantidad"], "total": orden["total"],
-            }})
-            redireccion = RedirectResponse(f"/orden/{orden['id']}", status_code=303)
-            redireccion.delete_cookie(COOKIE_RESERVACION)
-            return redireccion
-        detalle = respuesta.json()
-        if respuesta.status_code == 409 and detalle.get("motivo") == "ya_pagada" and detalle.get("orden_id"):
-            return RedirectResponse(f"/orden/{detalle['orden_id']}", status_code=303)
-        if respuesta.status_code == 422:
-            return ver_carrito(request, "Revisa tu nombre y tu correo.", 422, cliente_nombre, cliente_email)
-        mensajes = {
-            "vencida": "Se acabó el tiempo para pagar y los lugares se liberaron. Elige tus boletos de nuevo.",
-            "cancelada": "Este carrito se canceló. Elige tus boletos de nuevo.",
-        }
-        mensaje = mensajes.get(detalle.get("motivo"), "No se pudo completar el pago.")
-        respuesta_html = ver_carrito(request, mensaje, respuesta.status_code)
-        respuesta_html.delete_cookie(COOKIE_RESERVACION)
-        return respuesta_html
+        pagadas: list[int] = []
+        for rid in ids:
+            respuesta = backends.llamar("svc-ordenes", "POST", "/ordenes", json={
+                "reservacion_id": rid, "cliente_nombre": cliente_nombre, "cliente_email": cliente_email,
+            })
+            if respuesta.status_code == 201:
+                orden_ = respuesta.json()
+                pagadas.append(orden_["id"])
+                log.info("Compra completada", extra={"datos": {
+                    "orden_id": orden_["id"], "evento_id": orden_["evento_id"],
+                    "cantidad": orden_["cantidad"], "total": orden_["total"],
+                }})
+                continue
+            detalle = respuesta.json()
+            if respuesta.status_code == 409 and detalle.get("motivo") == "ya_pagada" and detalle.get("orden_id"):
+                pagadas.append(detalle["orden_id"])
+                continue
+            if pagadas:
+                break        # lo que sí se pagó se muestra; lo demás quedó liberado
+            if respuesta.status_code == 422:
+                return ver_carrito(request, "Revisa tu nombre y tu correo.", 422, cliente_nombre, cliente_email)
+            mensajes = {
+                "vencida": "Se acabó el tiempo para pagar y los lugares se liberaron. Elige tus boletos de nuevo.",
+                "cancelada": "Este carrito se canceló. Elige tus boletos de nuevo.",
+            }
+            mensaje = mensajes.get(detalle.get("motivo"), "No se pudo completar el pago.")
+            respuesta_html = ver_carrito(request, mensaje, respuesta.status_code)
+            respuesta_html.delete_cookie(COOKIE_RESERVACION)
+            return respuesta_html
+        redireccion = RedirectResponse("/orden/" + ",".join(str(i) for i in pagadas), status_code=303)
+        redireccion.delete_cookie(COOKIE_RESERVACION)
+        return redireccion
 
-    @app.get("/orden/{orden_id}", response_class=HTMLResponse)
-    def orden(request: Request, orden_id: int):
+    @app.get("/orden/{ordenes}", response_class=HTMLResponse)
+    def orden(request: Request, ordenes: str):
         falla_inyectada()
-        respuesta = backends.llamar("svc-ordenes", "GET", f"/ordenes/{orden_id}")
-        if respuesta.status_code == 404:
+        try:
+            ids = [int(i) for i in ordenes.split(",") if i][:MAX_BOLETOS]
+        except ValueError:
+            raise HTTPException(404, "No encontramos ese pedido.") from None
+        partes = []
+        for oid in ids:
+            respuesta = backends.llamar("svc-ordenes", "GET", f"/ordenes/{oid}")
+            if respuesta.status_code == 404:
+                raise HTTPException(404, "No encontramos ese pedido.")
+            partes.append(respuesta.json())
+        if not partes:
             raise HTTPException(404, "No encontramos ese pedido.")
-        return pagina(request, "orden.html", {"orden": respuesta.json()})
+        return pagina(request, "orden.html", {"orden": juntar(partes, ids=[p["id"] for p in partes])})
 
     # ── Salud y métricas ─────────────────────────────────────────────
     # /health no depende de los otros servicios: si uno se cae, el sitio
