@@ -50,3 +50,5 @@ despliega.
 - Logs en JSON por stdout, con nivel, nombre del servicio y `trace_id`.
 - Trazas con OpenTelemetry, enviadas por OTLP.
 - Carpeta `tests/` con sus pruebas.
+
+## Prueba de Tekton en Jaeger
