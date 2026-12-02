@@ -27,12 +27,15 @@ repo GitOps); Tekton se instala desde `equipoEmpiroso-gitops/plataforma/tekton`.
 | `20-pipeline.yaml` | Pipeline `boletera-ci` que une las Tasks |
 | `30-triggers.yaml` | TriggerBinding, TriggerTemplate y EventListener del webhook de GitHub |
 | `31-servicio-webhook.yaml` | Service `webhook-github` en el puerto fijo 30880 (lo expone Tailscale Funnel) |
+| `*-sealedsecret.yaml` | Los 3 Secrets de abajo, cifrados con Sealed Secrets (solo el clúster los descifra) |
 | `manual/ejecutar-todo.yaml` | PipelineRun manual que construye los 4 servicios (Argo CD no lo aplica) |
 
-## Secrets (no están en Git)
+## Secrets (cifrados en Git con Sealed Secrets)
 
-Se crean **una vez**, a mano, en k8s-cp. Los valores se escriben o se generan
-sin que queden en el historial ni en pantalla:
+> **Desde la etapa 9 van cifrados en Git** con Sealed Secrets (`*-sealedsecret.yaml` de esta carpeta): con la llave del controlador, Argo CD los crea solos. Los comandos de abajo sirven para crearlos a mano sin la llave; después se cifran con `sellar.sh` del repo GitOps. Ver [`docs/09-sealed-secrets.md`](https://github.com/obeedt/equipoEmpiroso-gitops/blob/main/docs/09-sealed-secrets.md).
+
+Sin la llave, se crean **una vez**, a mano, en k8s-cp. Los valores se escriben
+o se generan sin que queden en el historial ni en pantalla:
 
 ```bash
 # Token de Docker Hub (Account settings → Personal access tokens → Read & Write)
