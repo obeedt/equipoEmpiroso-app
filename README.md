@@ -51,4 +51,3 @@ despliega.
 - Trazas con OpenTelemetry, enviadas por OTLP.
 - Carpeta `tests/` con sus pruebas.
 
-## Prueba de Tekton en Jaeger
