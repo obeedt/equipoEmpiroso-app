@@ -12,16 +12,20 @@ En el clúster: **http://tienda.100.103.221.107.nip.io** (desde la tailnet).
 | Ruta | Qué muestra | Llama a |
 |---|---|---|
 | `GET /` | Portada: buscador (ciudad, género y texto), lo más vendido, próximas fechas, géneros y todos los conciertos; "¡Últimos boletos!" arriba del 90 % | svc-eventos |
-| `GET /evento/{id}` | Secciones con precio y lugares; panel "Tu compra" para elegir **una o varias secciones** y cuántos boletos de cada una, con total y avisos de boletos agotados | svc-eventos |
-| `POST /carrito` | Aparta los mejores lugares de cada sección elegida (una reservación por sección, máximo 10 boletos; si una falla, se liberan todas) y lleva al carrito | svc-reservaciones |
-| `GET /carrito` | Asientos, total, cuenta regresiva y formulario de pago | svc-reservaciones, svc-eventos |
+| `GET /evento/{id}` | Secciones con precio y lugares; panel "Tu compra" para elegir **una o varias secciones** y cuántos boletos de cada una, con total y avisos de boletos agotados. Si ya hay boletos apartados de ese concierto, lo dice y el botón **agrega** al mismo carrito | svc-eventos, svc-reservaciones |
+| `POST /carrito` | Aparta los mejores lugares de las secciones elegidas en **una sola reservación** (todo o nada). Si el carrito ya existe, los agrega a esa reservación, con su misma hora de vencimiento. Máximo 10 boletos y un concierto por carrito | svc-reservaciones |
+| `GET /carrito` | Asientos, total, cuenta regresiva y formulario de pago. Si venció: aviso **"Tiempo excedido"** con el enlace para volver a elegir | svc-reservaciones, svc-eventos |
 | `POST /carrito/cancelar` | Libera los lugares | svc-reservaciones |
-| `POST /pagar` | Paga cada reservación del carrito (una orden por sección) y lleva a la confirmación | svc-ordenes |
-| `GET /orden/{id}[,{id}…]` | Confirmación con todos los pedidos de la compra | svc-ordenes |
+| `POST /pagar` | Paga el carrito: **una sola orden** con todos sus boletos, aunque sean de varias secciones. Si el carrito cambió en otra pestaña, pide revisarlo antes | svc-ordenes |
+| `GET /orden/{id}[,{id}…]` | Confirmación del pedido (varios ids solo para carritos anteriores a este cambio) | svc-ordenes |
 | `GET /health`, `/health/vivo`, `/metrics` | Salud y métricas | — |
 
 El carrito vive en dos cookies: `sesion` (identifica el navegador) y
-`reservacion` (las reservaciones activas, una por sección, separadas por puntos).
+`reservacion` (el id de su reservación). Todas las pestañas del mismo navegador
+comparten el carrito: apartar en otra pestaña **suma** boletos (otros asientos,
+porque los ya apartados siguen bloqueados) y el reloj es uno solo. Al llegar a
+cero, la página avisa "Tiempo excedido" sin recargarse, así nunca muestra el
+reloj de otra compra.
 
 ## Trazas y errores
 

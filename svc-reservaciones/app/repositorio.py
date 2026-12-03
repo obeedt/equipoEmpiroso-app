@@ -5,6 +5,10 @@ Sigue el "contrato de datos" del repo GitOps (tienda/README.md):
     sentencia con FOR UPDATE SKIP LOCKED. Dos compras simultáneas reciben
     lugares distintos y nunca el mismo asiento.
   - Un bloqueo vencido (bloqueado_hasta <= now()) cuenta como libre.
+  - Una reservación es el carrito completo: puede tener lugares de varias
+    secciones, y se le pueden agregar más mientras siga activa. Todos sus
+    lugares vencen a la misma hora (la de la reservación) y se pagan juntos
+    en una sola orden.
   - svc-reservaciones solo escribe en "reservaciones" y "asientos".
 """
 from psycopg.rows import dict_row
@@ -19,9 +23,27 @@ class NoEncontrado(Exception):
 class SinLugares(Exception):
     """No quedan suficientes lugares en la sección."""
 
-    def __init__(self, disponibles: int):
+    def __init__(self, disponibles: int, seccion: str | None = None):
         super().__init__(f"Solo hay {disponibles} lugares disponibles")
         self.disponibles = disponibles
+        self.seccion = seccion
+
+
+class NoActiva(Exception):
+    """La reservación ya no admite lugares. motivo: expirada | cancelada | confirmada"""
+
+    def __init__(self, motivo: str):
+        super().__init__(f"La reservación está {motivo}")
+        self.motivo = motivo
+
+
+class Limite(Exception):
+    """El carrito pasaría del máximo de boletos por compra."""
+
+    def __init__(self, maximo: int, apartados: int):
+        super().__init__(f"Máximo {maximo} boletos por compra; ya hay {apartados} apartados")
+        self.maximo = maximo
+        self.apartados = apartados
 
 
 class Conflicto(Exception):
@@ -68,6 +90,17 @@ ORDER BY id
 """
 
 SQL_BLOQUEAR_RESERVACION = "SELECT estado FROM reservaciones WHERE id = %(id)s FOR UPDATE"
+
+SQL_RESERVACION_PARA_AGREGAR = """
+SELECT id, evento_id, estado, expira_en, expira_en <= now() AS vencida
+FROM reservaciones
+WHERE id = %(id)s
+FOR UPDATE
+"""
+
+SQL_CUANTOS_APARTADOS = """
+SELECT count(*) AS n FROM asientos WHERE reservacion_id = %(id)s AND estado = 'bloqueado'
+"""
 
 SQL_LIBERAR_ASIENTOS = """
 UPDATE asientos
@@ -117,22 +150,48 @@ class Repositorio:
             conexion.execute("SELECT 1")
         return True
 
-    def crear(self, evento_id: int, seccion: str, cantidad: int, sesion: str, minutos: int) -> dict:
-        """Crea la reservación y bloquea los lugares, todo o nada."""
+    @staticmethod
+    def _bloquear(conexion, evento_id: int, reservacion_id, expira_en, secciones) -> list[dict]:
+        """Bloquea los mejores lugares de cada sección. Si alguna no alcanza, la
+        excepción deshace la transacción completa: no queda nada bloqueado."""
+        asientos: list[dict] = []
+        for seccion, cantidad in secciones:
+            elegidos = conexion.execute(SQL_BLOQUEAR, {
+                "evento_id": evento_id, "seccion": seccion, "cantidad": cantidad,
+                "reservacion_id": reservacion_id, "expira_en": expira_en,
+            }).fetchall()
+            if len(elegidos) < cantidad:
+                raise SinLugares(len(elegidos), seccion)
+            asientos.extend(elegidos)
+        return asientos
+
+    def crear(self, evento_id: int, secciones: list[tuple[str, int]], sesion: str, minutos: int) -> dict:
+        """Crea la reservación y bloquea los lugares de todas las secciones, todo o nada."""
         with self.pool.connection() as conexion, conexion.transaction():
             if conexion.execute(SQL_EVENTO_ACTIVO, {"evento_id": evento_id}).fetchone() is None:
                 raise NoEncontrado("Evento no encontrado")
             reservacion = conexion.execute(SQL_NUEVA_RESERVACION, {
                 "evento_id": evento_id, "sesion": sesion, "minutos": minutos,
             }).fetchone()
-            asientos = conexion.execute(SQL_BLOQUEAR, {
-                "evento_id": evento_id, "seccion": seccion, "cantidad": cantidad,
-                "reservacion_id": reservacion["id"], "expira_en": reservacion["expira_en"],
-            }).fetchall()
-            if len(asientos) < cantidad:
-                # La excepción deshace la transacción: no queda nada bloqueado
-                raise SinLugares(len(asientos))
+            asientos = self._bloquear(conexion, evento_id, reservacion["id"], reservacion["expira_en"], secciones)
         return _resumen(reservacion, sorted(asientos, key=lambda a: a["id"]))
+
+    def agregar(self, reservacion_id, secciones: list[tuple[str, int]], maximo: int) -> dict:
+        """Agrega lugares a una reservación activa, con su misma hora de vencimiento.
+        Los lugares que ya tiene siguen bloqueados, así que los nuevos son otros."""
+        with self.pool.connection() as conexion, conexion.transaction():
+            reservacion = conexion.execute(SQL_RESERVACION_PARA_AGREGAR, {"id": reservacion_id}).fetchone()
+            if reservacion is None:
+                raise NoEncontrado("Reservación no encontrada")
+            if reservacion["estado"] != "activa":
+                raise NoActiva(reservacion["estado"])
+            if reservacion["vencida"]:
+                raise NoActiva("expirada")
+            apartados = conexion.execute(SQL_CUANTOS_APARTADOS, {"id": reservacion_id}).fetchone()["n"]
+            if apartados + sum(c for _, c in secciones) > maximo:
+                raise Limite(maximo, apartados)
+            self._bloquear(conexion, reservacion["evento_id"], reservacion_id, reservacion["expira_en"], secciones)
+        return self.obtener(reservacion_id)
 
     def obtener(self, reservacion_id) -> dict:
         with self.pool.connection() as conexion:

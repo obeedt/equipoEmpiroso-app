@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Config
 from app.main import crear_app
-from app.repositorio import Conflicto, NoEncontrado, SinLugares
+from app.repositorio import Conflicto, Limite, NoActiva, NoEncontrado, SinLugares
 
 PRECIOS = {"VIP": Decimal("2400.00"), "Preferente": Decimal("1800.00"), "General": Decimal("1200.00")}
 
@@ -33,23 +33,47 @@ class RepositorioFalso:
             raise ConnectionError("sin conexión")
         return True
 
-    def crear(self, evento_id, seccion, cantidad, sesion, minutos):
+    def _bloquear(self, secciones):
+        """Todo o nada, como la transacción real."""
+        for seccion, cantidad in secciones:
+            if self.libres[seccion] < cantidad:
+                raise SinLugares(self.libres[seccion], seccion)
+        asientos = []
+        for seccion, cantidad in secciones:
+            self.libres[seccion] -= cantidad
+            for _ in range(cantidad):
+                asientos.append({"id": self.siguiente_asiento, "seccion": seccion, "fila": "1",
+                                 "numero": self.siguiente_asiento, "precio": PRECIOS[seccion]})
+                self.siguiente_asiento += 1
+        return asientos
+
+    @staticmethod
+    def _resumir(r):
+        r["cantidad"] = len(r["asientos"])
+        r["total"] = sum((a["precio"] for a in r["asientos"]), Decimal("0"))
+        r["seccion"] = r["asientos"][0]["seccion"] if r["asientos"] else None
+        return r
+
+    def crear(self, evento_id, secciones, sesion, minutos):
         if evento_id != 1:
             raise NoEncontrado("Evento no encontrado")
-        if self.libres[seccion] < cantidad:
-            raise SinLugares(self.libres[seccion])
-        self.libres[seccion] -= cantidad
-        asientos = []
-        for _ in range(cantidad):
-            asientos.append({"id": self.siguiente_asiento, "seccion": seccion, "fila": "1",
-                             "numero": self.siguiente_asiento, "precio": PRECIOS[seccion]})
-            self.siguiente_asiento += 1
+        asientos = self._bloquear(secciones)
         ahora = datetime.now(timezone.utc)
         r = {"id": uuid.uuid4(), "evento_id": evento_id, "sesion": sesion, "estado": "activa",
-             "seccion": seccion, "cantidad": cantidad, "total": PRECIOS[seccion] * cantidad,
              "expira_en": ahora + timedelta(minutes=minutos), "creada_en": ahora, "asientos": asientos}
         self.reservaciones[r["id"]] = r
-        return r
+        return self._resumir(r)
+
+    def agregar(self, reservacion_id, secciones, maximo):
+        r = self.obtener(reservacion_id)
+        if r["estado"] != "activa":
+            raise NoActiva(r["estado"])
+        if r["expira_en"] <= datetime.now(timezone.utc):
+            raise NoActiva("expirada")
+        if len(r["asientos"]) + sum(c for _, c in secciones) > maximo:
+            raise Limite(maximo, len(r["asientos"]))
+        r["asientos"].extend(self._bloquear(secciones))
+        return self._resumir(r)
 
     def obtener(self, reservacion_id):
         if reservacion_id not in self.reservaciones:
@@ -63,7 +87,8 @@ class RepositorioFalso:
         if r["estado"] != "activa":
             return 0
         r["estado"] = "cancelada"
-        self.libres[r["seccion"]] += r["cantidad"]
+        for a in r["asientos"]:
+            self.libres[a["seccion"]] += 1
         return r["cantidad"]
 
     def liberar_vencidas(self):

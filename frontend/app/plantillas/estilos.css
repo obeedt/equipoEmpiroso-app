@@ -329,6 +329,17 @@ main { display: block; }
            margin-bottom: 20px; font-weight: 600; box-shadow: var(--sombra-chica); }
 .mensaje.error { background: #ffcdd2; color: var(--tinta); }
 .mensaje.exito { background: var(--verde); color: var(--tinta); }
+.mensaje.info { background: var(--blanco); color: var(--tinta); }
+.mensaje a { color: inherit; font-weight: 800; }
+
+/* Carrito: acciones, tiempo excedido y boletos que ya no están apartados */
+.acciones-carrito { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.acciones-carrito form { margin: 0; }
+.tiempo-excedido h2 { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.tiempo-excedido h2 .icono { width: 30px; height: 30px; }
+.vencido h2 { margin-top: 0; }
+.vencido p { font-weight: 600; margin: 0 0 18px; }
+.carrito-vencido .boleto, .carrito-vencido .total { opacity: .45; }
 
 /* ── Carrito ──────────────────────────────────────────────────────── */
 .pasos { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0 0 28px; flex-wrap: wrap; }

@@ -5,6 +5,9 @@
 {% set pct = evento.porcentaje_vendido | float %}
 {# Al abrir la página queda elegida la primera sección con lugares, con 2 boletos #}
 {% set ns = namespace(primera=none) %}
+{# maximo: boletos que aún caben en el carrito (10 menos los ya apartados de este concierto) #}
+{% set mismo_carrito = carrito and not otro_evento %}
+{% set bloqueado = otro_evento or maximo <= 0 %}
 {% for s in evento.secciones %}{% if s.disponibles > 0 and ns.primera is none %}{% set ns.primera = s.seccion %}{% endif %}{% endfor %}
 <section class="portada">
   <div class="cartel {{ paleta(evento.genero) }} f{{ evento.id % 4 }}">
@@ -59,6 +62,14 @@
         {% if evento.disponibles > 0 %}<span class="admite">Admite <span id="admite">0</span></span>{% endif %}
       </div>
       {% if error %}<div class="mensaje error" role="alert">{{ icono("alerta") }}<span>{{ error }}</span></div>{% endif %}
+      {% if mismo_carrito %}
+      <div class="mensaje info">{{ icono("boleto") }}<span>Ya tienes {{ carrito.cantidad }} boleto{{ "s" if carrito.cantidad != 1 }}
+        apartado{{ "s" if carrito.cantidad != 1 }} de este concierto hasta las {{ carrito.expira_en | hora }}.
+        {% if maximo > 0 %}Lo que elijas aquí se suma a <a href="/carrito">tu carrito</a>.{% else %}Llegaste al máximo de 10: <a href="/carrito">ve a pagar</a>.{% endif %}</span></div>
+      {% elif otro_evento %}
+      <div class="mensaje info">{{ icono("boleto") }}<span>Tienes boletos apartados de {{ otro_evento.artista }}.
+        <a href="/carrito">Págalos o cancélalos</a> para elegir este concierto.</span></div>
+      {% endif %}
       {% if evento.disponibles == 0 %}
         <p>Este concierto está agotado.</p>
         <a class="boton" href="/">Ver otros conciertos</a>
@@ -66,7 +77,7 @@
       <form id="compra" method="post" action="/carrito">
         <input type="hidden" name="evento_id" value="{{ evento.id }}">
         {% for s in evento.secciones if s.disponibles > 0 %}
-        {% set inicial = ([2, s.disponibles] | min) if s.seccion == ns.primera else 0 %}
+        {% set inicial = ([2, s.disponibles, maximo] | min) if s.seccion == ns.primera and not bloqueado else 0 %}
         <div class="linea" data-seccion="{{ s.seccion }}" data-precio="{{ s.precio }}" data-disponibles="{{ s.disponibles }}">
           <input type="hidden" name="seccion" value="{{ s.seccion }}">
           <div class="linea-cab">
@@ -76,7 +87,7 @@
           <div class="linea-ctl">
             <div class="contador">
               <button type="button" data-paso="-1" aria-label="Quitar un boleto de {{ s.seccion }}">−</button>
-              <input name="cantidad" type="number" inputmode="numeric" min="0" max="{{ [s.disponibles, 10] | min }}"
+              <input name="cantidad" type="number" inputmode="numeric" min="0" max="{{ [s.disponibles, [maximo, 0] | max] | min }}"
                      value="{{ inicial }}" aria-label="Boletos de {{ s.seccion }}">
               <button type="button" data-paso="1" aria-label="Agregar un boleto de {{ s.seccion }}">+</button>
             </div>
@@ -90,9 +101,10 @@
           <span>Total</span>
           <strong id="total">—</strong>
         </div>
-        <p class="aviso-boletos" id="aviso-maximo" role="status" hidden>Puedes apartar hasta 10 boletos por compra.</p>
-        <button class="boton grande boton-negro" type="submit" id="apartar">Apartar los mejores lugares</button>
-        <p class="nota">{{ icono("reloj") }}<span>Los lugares quedan apartados 10 minutos mientras pagas.</span></p>
+        <p class="aviso-boletos" id="aviso-maximo" role="status" hidden></p>
+        <button class="boton grande boton-negro" type="submit" id="apartar"{% if bloqueado %} disabled{% endif %}>
+          {{ "Agregar a mi carrito" if mismo_carrito else "Apartar los mejores lugares" }}</button>
+        <p class="nota">{{ icono("reloj") }}<span>{% if mismo_carrito %}Los lugares nuevos vencen a la misma hora que tu carrito: {{ carrito.expira_en | hora }}.{% else %}Los lugares quedan apartados 10 minutos mientras pagas.{% endif %}</span></p>
       </form>
       {% endif %}
     </aside>
@@ -108,7 +120,10 @@
   // nunca más de los que quedan). Sin JavaScript, el formulario muestra todas
   // las secciones con su cantidad y funciona igual.
   (function () {
-    var MAXIMO = 10;
+    var MAXIMO = {{ [maximo, 0] | max }};
+    var BLOQUEADO = {{ "true" if bloqueado else "false" }};
+    var TEXTO_MAXIMO = {{ ("Tu carrito ya tiene " ~ carrito.cantidad ~ " boletos: puedes agregar hasta " ~ maximo ~ " más."
+                          if mismo_carrito else "Puedes apartar hasta 10 boletos por compra.") | tojson }};
     var formato = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
     var lineas = {};
     document.querySelectorAll(".linea").forEach(function (l) { lineas[l.dataset.seccion] = l; });
@@ -141,7 +156,7 @@
         aviso = "Ya no quedan más boletos de " + l.dataset.seccion + ": solo hay " + disponibles.toLocaleString("en-US") + ".";
       }
       avisar(l.querySelector(".aviso-linea"), aviso);
-      avisar(avisoMaximo, deseado > cupo && deseado <= disponibles ? "Puedes apartar hasta " + MAXIMO + " boletos por compra." : "");
+      avisar(avisoMaximo, deseado > cupo && deseado <= disponibles ? TEXTO_MAXIMO : "");
       return n;
     }
 
@@ -159,7 +174,7 @@
       document.getElementById("admite").textContent = boletos;
       sinSeleccion.hidden = elegidas > 0;
       if (boletos < MAXIMO) avisar(avisoMaximo, "");             // ya hay lugar otra vez
-      apartar.disabled = boletos === 0;
+      apartar.disabled = BLOQUEADO || boletos === 0;
     }
 
     filas.forEach(function (f) {
@@ -177,7 +192,7 @@
           f.setAttribute("aria-pressed", "false");
         } else {
           if (totalBoletos(l) >= MAXIMO) {
-            avisar(avisoMaximo, "Puedes apartar hasta " + MAXIMO + " boletos por compra.");
+            avisar(avisoMaximo, TEXTO_MAXIMO);
             return;
           }
           f.setAttribute("aria-pressed", "true");

@@ -33,6 +33,68 @@ def test_datos_invalidos_dan_422(cliente, cambio):
     assert cliente.post("/reservaciones", json=pedido(**cambio)).status_code == 422
 
 
+# ── Varias secciones y agregar al mismo carrito ──────────────────────
+def test_varias_secciones_en_una_reservacion(cliente):
+    r = cliente.post("/reservaciones", json={
+        "evento_id": 1, "sesion": "sesion-de-prueba-1",
+        "secciones": [{"seccion": "VIP", "cantidad": 2}, {"seccion": "General", "cantidad": 1}],
+    })
+    assert r.status_code == 201
+    datos = r.json()
+    assert datos["cantidad"] == 3
+    assert datos["total"] == "6000.00"                 # 2 x 2400 + 1200
+    assert {a["seccion"] for a in datos["asientos"]} == {"VIP", "General"}
+
+
+def test_si_una_seccion_no_alcanza_no_se_aparta_nada(cliente, repo):
+    r = cliente.post("/reservaciones", json={
+        "evento_id": 1, "sesion": "sesion-de-prueba-1",
+        "secciones": [{"seccion": "VIP", "cantidad": 2}, {"seccion": "General", "cantidad": 6}],
+    })
+    assert r.status_code == 409
+    assert r.json()["seccion"] == "General" and r.json()["disponibles"] == 5
+    assert repo.libres["VIP"] == 5
+
+
+def test_agregar_lugares_al_mismo_carrito(cliente):
+    creada = cliente.post("/reservaciones", json=pedido(cantidad=2)).json()
+    r = cliente.post(f"/reservaciones/{creada['id']}/asientos",
+                     json={"secciones": [{"seccion": "Preferente", "cantidad": 2}]})
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["id"] == creada["id"] and datos["cantidad"] == 4
+    assert datos["expira_en"] == creada["expira_en"]   # la misma hora para todo el carrito
+    ids = [a["id"] for a in datos["asientos"]]
+    assert len(set(ids)) == 4                           # los nuevos son otros lugares
+
+
+def test_agregar_respeta_el_maximo_de_10(cliente):
+    creada = cliente.post("/reservaciones", json={
+        "evento_id": 1, "sesion": "sesion-de-prueba-1",
+        "secciones": [{"seccion": "VIP", "cantidad": 5}, {"seccion": "General", "cantidad": 4}],
+    }).json()
+    r = cliente.post(f"/reservaciones/{creada['id']}/asientos",
+                     json={"secciones": [{"seccion": "Preferente", "cantidad": 2}]})
+    assert r.status_code == 409
+    assert r.json() | {"detail": None} == {"detail": None, "motivo": "limite", "maximo": 10, "apartados": 9}
+
+
+def test_no_se_agrega_a_un_carrito_vencido_o_cancelado(cliente, repo):
+    creada = cliente.post("/reservaciones", json=pedido()).json()
+    cliente.delete(f"/reservaciones/{creada['id']}")
+    r = cliente.post(f"/reservaciones/{creada['id']}/asientos",
+                     json={"secciones": [{"seccion": "VIP", "cantidad": 1}]})
+    assert r.status_code == 409 and r.json()["motivo"] == "cancelada"
+
+
+def test_mas_de_10_en_una_reservacion_da_422(cliente):
+    r = cliente.post("/reservaciones", json={
+        "evento_id": 1, "sesion": "sesion-de-prueba-1",
+        "secciones": [{"seccion": "VIP", "cantidad": 6}, {"seccion": "General", "cantidad": 5}],
+    })
+    assert r.status_code == 422
+
+
 # ── Consultar y cancelar ─────────────────────────────────────────────
 def test_consulta_reservacion(cliente):
     creada = cliente.post("/reservaciones", json=pedido()).json()

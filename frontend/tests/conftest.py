@@ -1,6 +1,7 @@
 """Pruebas sin los otros servicios: httpx.MockTransport responde por ellos."""
 import json
 import uuid
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -22,6 +23,7 @@ SECCIONES = [
     {"seccion": "Preferente", "precio": "1800.00", "total": 5575, "disponibles": 447},
     {"seccion": "General", "precio": "1200.00", "total": 15610, "disponibles": 0},
 ]
+PRECIOS = {s["seccion"]: s["precio"] for s in SECCIONES}
 
 
 class ServiciosFalsos:
@@ -32,6 +34,7 @@ class ServiciosFalsos:
         self.reservaciones = {}
         self.pedidos = []
         self.estado_pago = None       # para forzar 409 de svc-ordenes: "vencida", etc.
+        self.siguiente_asiento = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         host, metodo, ruta = request.url.host, request.method, request.url.path
@@ -42,20 +45,43 @@ class ServiciosFalsos:
                 return httpx.Response(200, json=[EVENTO, EVENTO_MTY])
             if ruta == "/eventos/1":
                 return httpx.Response(200, json={**EVENTO, "secciones": SECCIONES})
+            if ruta == "/eventos/2":
+                return httpx.Response(200, json={**EVENTO_MTY, "secciones": SECCIONES})
             return httpx.Response(404, json={"detail": "Evento no encontrado"})
         if host == "svc-reservaciones":
+            # Una reservación por carrito, con lugares de varias secciones (5 libres por sección)
             if metodo == "POST":
                 datos = json.loads(request.content)
-                if datos["cantidad"] > 5:
-                    return httpx.Response(409, json={"detail": "sin lugares", "disponibles": 5})
-                r = {"id": str(uuid.uuid4()), "evento_id": datos["evento_id"], "sesion": datos["sesion"],
-                     "estado": "activa", "seccion": datos["seccion"], "cantidad": datos["cantidad"],
-                     "total": "3600.00", "expira_en": "2026-11-18T13:22:00-06:00",
-                     "creada_en": "2026-11-18T13:12:00-06:00",
-                     "asientos": [{"id": i, "seccion": datos["seccion"], "fila": "7", "numero": i,
-                                   "precio": "1800.00"} for i in range(1, datos["cantidad"] + 1)]}
-                self.reservaciones[r["id"]] = r
-                return httpx.Response(201, json=r)
+                partes = ruta.strip("/").split("/")          # reservaciones[/<id>/asientos]
+                r = self.reservaciones.get(partes[1]) if len(partes) == 3 else None
+                if len(partes) == 3:
+                    if r is None:
+                        return httpx.Response(404, json={"detail": "no"})
+                    if r["estado"] != "activa":
+                        return httpx.Response(409, json={"detail": "no", "motivo": r["estado"]})
+                    if r["cantidad"] + sum(s["cantidad"] for s in datos["secciones"]) > 10:
+                        return httpx.Response(409, json={"detail": "no", "motivo": "limite", "maximo": 10,
+                                                         "apartados": r["cantidad"]})
+                for s in datos["secciones"]:
+                    if s["cantidad"] > 5:
+                        return httpx.Response(409, json={"detail": "sin lugares", "motivo": "sin_lugares",
+                                                         "seccion": s["seccion"], "disponibles": 5})
+                nuevos = []
+                for s in datos["secciones"]:
+                    for _ in range(s["cantidad"]):
+                        self.siguiente_asiento += 1
+                        nuevos.append({"id": self.siguiente_asiento, "seccion": s["seccion"], "fila": "7",
+                                       "numero": self.siguiente_asiento, "precio": PRECIOS[s["seccion"]]})
+                if r is None:
+                    r = {"id": str(uuid.uuid4()), "evento_id": datos["evento_id"], "sesion": datos["sesion"],
+                         "estado": "activa", "expira_en": "2026-11-18T13:22:00-06:00",
+                         "creada_en": "2026-11-18T13:12:00-06:00", "asientos": []}
+                    self.reservaciones[r["id"]] = r
+                r["asientos"].extend(nuevos)
+                r["cantidad"] = len(r["asientos"])
+                r["seccion"] = r["asientos"][0]["seccion"]
+                r["total"] = str(sum(Decimal(a["precio"]) for a in r["asientos"]))
+                return httpx.Response(200 if len(partes) == 3 else 201, json=r)
             rid = ruta.rsplit("/", 1)[-1]
             if rid not in self.reservaciones:
                 return httpx.Response(404, json={"detail": "no"})

@@ -78,7 +78,7 @@ def test_carrito_vencido(cliente, servicios):
     servicios.estado_pago = "vencida"
     r = cliente.post("/pagar", data={"cliente_nombre": "Ana", "cliente_email": "ana@ejemplo.com"})
     assert r.status_code == 409
-    assert "Se acabó el tiempo" in r.text
+    assert "Tiempo excedido" in r.text
 
 
 # ── Un servicio caído: página de error con folio ─────────────────────
@@ -147,21 +147,68 @@ def test_secciones_agotadas_no_se_ofrecen(cliente):
     assert 'name="seccion" value="General"' not in texto         # General está agotado
 
 
-def test_varias_secciones_en_una_compra(cliente, servicios):
+def test_varias_secciones_en_una_sola_orden(cliente, servicios):
     r = cliente.post("/carrito", data={"evento_id": 1, "seccion": ["VIP", "Preferente"], "cantidad": [1, 2]})
     assert r.status_code == 303
-    assert len(cliente.cookies.get("reservacion").split(".")) == 2      # una reservación por sección
+    assert len(cliente.cookies.get("reservacion").split(".")) == 1      # un carrito = una reservación
     carrito = cliente.get("/carrito").text
     assert "VIP" in carrito and "Preferente" in carrito and "Tus 3 boletos" in carrito
-    r = cliente.post("/pagar", data={"cliente_nombre": "Ana Prueba", "cliente_email": "ana@ejemplo.com"})
-    assert r.status_code == 303 and r.headers["location"] == "/orden/500,501"
-    assert "Pedidos #500 y #501" in cliente.get("/orden/500,501").text
+    r = cliente.post("/pagar", data={"cliente_nombre": "Ana Prueba", "cliente_email": "ana@ejemplo.com",
+                                     "boletos": 3})
+    assert r.status_code == 303 and r.headers["location"] == "/orden/500"     # una sola orden
+    orden = cliente.get("/orden/500").text
+    assert "Pedido #500" in orden and "3 de 3" in orden
 
 
 def test_si_una_seccion_falla_no_se_aparta_nada(cliente, servicios):
     r = cliente.post("/carrito", data={"evento_id": 1, "seccion": ["VIP", "Preferente"], "cantidad": [2, 7]})
     assert r.status_code == 409 and "quedan 5" in r.text
-    assert all(x["estado"] == "cancelada" for x in servicios.reservaciones.values())   # VIP se liberó
+    assert not servicios.reservaciones                     # svc-reservaciones no apartó nada
+
+
+def test_apartar_otra_vez_agrega_al_mismo_carrito(cliente, servicios):
+    comprar(cliente, cantidad=2)
+    id_carrito = cliente.cookies.get("reservacion")
+    assert "Ya tienes 2 boletos" in cliente.get("/evento/1").text   # se ve en la página del concierto
+    comprar(cliente, cantidad=2)
+    assert cliente.cookies.get("reservacion") == id_carrito          # mismo carrito, no uno nuevo
+    reservacion = servicios.reservaciones[id_carrito]
+    assert reservacion["estado"] == "activa" and reservacion["cantidad"] == 4
+    assert len({a["id"] for a in reservacion["asientos"]}) == 4      # los nuevos son otros lugares
+    assert "Tus 4 boletos" in cliente.get("/carrito").text
+
+
+def test_el_carrito_es_de_un_solo_concierto(cliente):
+    comprar(cliente)
+    assert "Tienes boletos apartados de Humbe" in cliente.get("/evento/2").text
+    r = cliente.post("/carrito", data={"evento_id": 2, "seccion": "VIP", "cantidad": 1})
+    assert r.status_code == 409 and "otro concierto" in r.text
+
+
+def test_no_pasa_de_10_sumando_lo_ya_apartado(cliente):
+    cliente.post("/carrito", data={"evento_id": 1, "seccion": ["VIP", "Preferente"], "cantidad": [4, 4]})
+    r = comprar(cliente, cantidad=3)
+    assert r.status_code == 422 and "puedes agregar hasta 2 más" in r.text
+
+
+def test_tiempo_excedido(cliente, servicios):
+    comprar(cliente)
+    next(iter(servicios.reservaciones.values()))["estado"] = "expirada"
+    r = cliente.get("/carrito")
+    assert "Tiempo excedido" in r.text and "vuelve a seleccionar tus boletos" in r.text
+    assert 'href="/evento/1"' in r.text
+    assert not cliente.cookies.get("reservacion")                    # el carrito vencido se descarta
+
+
+def test_pagar_si_el_carrito_cambio_en_otra_pestana(cliente):
+    comprar(cliente, cantidad=2)
+    comprar(cliente, cantidad=1)                                     # otra pestaña agregó uno
+    r = cliente.post("/pagar", data={"cliente_nombre": "Ana", "cliente_email": "ana@ejemplo.com", "boletos": 2})
+    assert r.status_code == 409 and "cambió en otra pestaña" in r.text
+
+
+def test_pie_de_pagina(cliente):
+    assert "Más que comprar un boleto, compras una experiencia" in cliente.get("/").text
 
 
 def test_sin_boletos_o_demasiados(cliente):

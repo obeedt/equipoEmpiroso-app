@@ -5,21 +5,36 @@
 <div class="contenedor" style="padding-top:40px;padding-bottom:64px">
   <ol class="pasos" aria-label="Pasos de la compra">
     <li class="hecho"><b>{{ icono("palomita") }}</b>Elige tus boletos</li>
-    <li class="{{ 'actual' if reservacion and reservacion.estado == 'activa' else '' }}"><b>2</b>Paga</li>
+    <li class="{{ 'actual' if reservacion else '' }}"><b>2</b>Paga</li>
     <li><b>3</b>Disfruta</li>
   </ol>
   <h1 class="subtitulo" style="font-size:clamp(2rem,5vw,3rem)">Mi carrito</h1>
 
   {% if error %}<div class="mensaje error" role="alert">{{ icono("alerta") }}<span>{{ error }}</span></div>{% endif %}
 
-  {% if not reservacion or reservacion.estado != "activa" %}
+  {% if not reservacion and vencida %}
+    {# El carrito venció: se avisa en vez de mostrarlo vacío sin explicación #}
+    <div class="vacio tiempo-excedido" role="alert">
+      <h2>{{ icono("reloj") }}Tiempo excedido</h2>
+      <p>Pasaron los 10 minutos y tus lugares se liberaron para otros fans.
+         Por favor vuelve a seleccionar tus boletos.</p>
+      {% if evento %}
+        <a class="boton" href="/evento/{{ evento.id }}">Elegir boletos de {{ evento.artista }}</a>
+      {% else %}
+        <a class="boton" href="/">Ver conciertos</a>
+      {% endif %}
+    </div>
+  {% elif not reservacion %}
     <div class="vacio">
       <h2>Tu carrito está vacío.</h2>
       <p class="texto-suave">Elige un concierto y te apartamos los mejores lugares disponibles.</p>
       <a class="boton" href="/">Ver conciertos</a>
     </div>
   {% else %}
-  <div class="compra-layout" style="padding-top:12px">
+  <div class="mensaje error tiempo-excedido-aviso" id="aviso-vencido" role="alert" hidden>
+    {{ icono("reloj") }}<span><b>Tiempo excedido.</b> Tus lugares se liberaron: por favor vuelve a seleccionar tus boletos.</span>
+  </div>
+  <div class="compra-layout" id="compra-carrito" style="padding-top:12px">
     <section aria-labelledby="t-boletos">
       <a class="tarjeta horizontal" href="/evento/{{ evento.id }}">
         {{ cartel(evento, mostrar_etiqueta=false) }}
@@ -42,40 +57,65 @@
       {% endfor %}
       <div class="total"><span>Total ({{ reservacion.cantidad }} boletos)</span><span>{{ reservacion.total | dinero }}</span></div>
 
-      <form method="post" action="/carrito/cancelar" style="margin-top:20px">
-        <button class="boton fantasma" type="submit">{{ icono("cerrar") }}Cancelar y liberar los lugares</button>
-      </form>
+      <div class="acciones-carrito" id="acciones-carrito">
+        {% if reservacion.cantidad < 10 %}
+        <a class="boton fantasma" href="/evento/{{ evento.id }}">{{ icono("boleto") }}Agregar más boletos</a>
+        {% endif %}
+        <form method="post" action="/carrito/cancelar">
+          <button class="boton fantasma" type="submit">{{ icono("cerrar") }}Cancelar y liberar los lugares</button>
+        </form>
+      </div>
     </section>
 
     <aside class="caja pegajosa" aria-labelledby="t-pagar">
-      <div class="reloj">
+      <div class="reloj" id="caja-reloj">
         <small>Tus lugares están apartados hasta las {{ reservacion.expira_en | hora }}</small>
         <span class="tiempo" id="reloj" data-expira="{{ reservacion.expira_en }}" role="timer" aria-live="off">10:00</span>
         <small>minutos para pagar</small>
       </div>
-      <h2 id="t-pagar">Pagar</h2>
-      <form method="post" action="/pagar">
-        <label class="campo-form">Nombre
-          <input name="cliente_nombre" required minlength="2" maxlength="120" value="{{ nombre }}" autocomplete="name">
-        </label>
-        <label class="campo-form">Correo
-          <input name="cliente_email" type="email" required maxlength="200" value="{{ email }}" autocomplete="email">
-        </label>
-        <button class="boton grande" type="submit">Pagar {{ reservacion.total | dinero }}</button>
-        <p class="nota">{{ icono("boleto") }}<span>Pago simulado: no se cobra nada.</span></p>
-      </form>
+      <div id="pago">
+        <h2 id="t-pagar">Pagar</h2>
+        <form method="post" action="/pagar">
+          <input type="hidden" name="boletos" value="{{ reservacion.cantidad }}">
+          <label class="campo-form">Nombre
+            <input name="cliente_nombre" required minlength="2" maxlength="120" value="{{ nombre }}" autocomplete="name">
+          </label>
+          <label class="campo-form">Correo
+            <input name="cliente_email" type="email" required maxlength="200" value="{{ email }}" autocomplete="email">
+          </label>
+          <button class="boton grande" type="submit">Pagar {{ reservacion.total | dinero }}</button>
+          <p class="nota">{{ icono("boleto") }}<span>Pago simulado: no se cobra nada.</span></p>
+        </form>
+      </div>
+      <div class="vencido" id="vencido" hidden>
+        <h2>Tiempo excedido</h2>
+        <p>Pasaron los 10 minutos y estos lugares ya no están apartados. Por favor vuelve a seleccionar tus boletos.</p>
+        <a class="boton grande" href="/evento/{{ evento.id }}">Elegir boletos de nuevo</a>
+      </div>
     </aside>
   </div>
   <script>
-    // Cuenta regresiva; al llegar a cero recarga la página (el carrito ya venció)
-    const reloj = document.getElementById("reloj");
-    const fin = new Date(reloj.dataset.expira).getTime();
-    function tic() {
-      const s = Math.max(0, Math.floor((fin - Date.now()) / 1000));
-      reloj.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
-      if (s === 0) { setTimeout(() => location.reload(), 1500); } else { setTimeout(tic, 1000); }
-    }
-    tic();
+    // Cuenta regresiva del carrito. Al llegar a cero NO se recarga la página:
+    // se avisa "tiempo excedido" aquí mismo y se quita el formulario de pago,
+    // así nunca aparece el reloj de otra compra.
+    (function () {
+      var reloj = document.getElementById("reloj");
+      var fin = new Date(reloj.dataset.expira).getTime();
+      function vencer() {
+        document.getElementById("caja-reloj").hidden = true;
+        document.getElementById("pago").hidden = true;
+        document.getElementById("acciones-carrito").hidden = true;
+        document.getElementById("vencido").hidden = false;
+        document.getElementById("aviso-vencido").hidden = false;
+        document.getElementById("compra-carrito").classList.add("carrito-vencido");
+      }
+      function tic() {
+        var s = Math.max(0, Math.floor((fin - Date.now()) / 1000));
+        reloj.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+        if (s === 0) { vencer(); } else { setTimeout(tic, 1000); }
+      }
+      tic();
+    })();
   </script>
   {% endif %}
 </div>

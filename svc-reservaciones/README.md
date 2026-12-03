@@ -11,7 +11,8 @@ Imagen: `docker.io/obeedt/devops-reservaciones:<SHA corto del commit>`
 
 | Método y ruta | Qué hace | Respuestas |
 |---|---|---|
-| `POST /reservaciones` | Aparta lugares. Cuerpo: `evento_id`, `seccion` (`VIP`, `Preferente`, `General`), `cantidad` (1 a 10), `sesion` | `201` con los asientos, el total y `expira_en` · `404` evento · `409` sin lugares (dice cuántos quedan) · `422` datos inválidos |
+| `POST /reservaciones` | Aparta lugares. Cuerpo: `evento_id`, `sesion` y `secciones` (`[{"seccion": "VIP", "cantidad": 2}, …]`, máximo 10 boletos en total); también acepta una sola `seccion` + `cantidad` | `201` con los asientos, el total y `expira_en` · `404` evento · `409` sin lugares (dice la sección y cuántos quedan) · `422` datos inválidos |
+| `POST /reservaciones/{id}/asientos` | Agrega lugares al mismo carrito. Cuerpo: `secciones`. Vencen a la misma hora que los que ya tiene | `200` con la reservación completa · `409` sin lugares, `motivo` `expirada`/`cancelada`/`confirmada`, o `limite` si pasaría de 10 |
 | `GET /reservaciones/{id}` | Consulta una reservación con sus asientos | `200` · `404` |
 | `DELETE /reservaciones/{id}` | La cancela y libera sus asientos | `200` con los asientos liberados · `409` si ya se pagó |
 | `GET /health`, `/health/vivo`, `/metrics`, `/docs` | Igual que en todos los servicios | |
@@ -24,6 +25,11 @@ en `equipoEmpiroso-gitops/tienda/README.md`):
 - toma los mejores lugares libres de la sección (o con un bloqueo ya vencido);
 - dos compras simultáneas reciben lugares **distintos** y nunca el mismo asiento;
 - si no alcanzan, no aparta ninguno (todo o nada) y responde `409`.
+
+Una reservación es el **carrito completo**: puede tener lugares de varias
+secciones y se le pueden agregar más mientras siga activa. Todos vencen a la
+misma hora, y svc-ordenes la paga en **una sola orden**. No hizo falta cambiar
+la base: los asientos ya apuntan a su reservación (`asientos.reservacion_id`).
 
 Cada `LIBERADOR_SEGUNDOS`, una tarea de fondo marca como `expirada` cada
 reservación sin pagar que ya venció y libera sus asientos.

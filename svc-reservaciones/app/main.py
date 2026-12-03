@@ -4,8 +4,15 @@ El usuario elige sección y cantidad; el servicio aparta los mejores lugares
 disponibles por unos minutos (RESERVA_MINUTOS). Si no se pagan a tiempo, se
 liberan solos.
 
+Una reservación es el carrito completo: lugares de una o varias secciones
+del mismo concierto, que vencen todos a la misma hora y se pagan en una sola
+orden.
+
 Endpoints:
   POST   /reservaciones          aparta lugares → 201 | 404 evento | 409 sin lugares
+  POST   /reservaciones/{id}/asientos
+                                 agrega lugares al mismo carrito → 200 | 409 sin lugares,
+                                 vencida/cancelada/pagada o más de 10 boletos
   GET    /reservaciones/{id}     consulta una reservación con sus asientos
   DELETE /reservaciones/{id}     la cancela y libera sus asientos → 409 si ya se pagó
   GET    /health                 lista para recibir tráfico (revisa la base): readinessProbe
@@ -29,23 +36,57 @@ from fastapi.responses import JSONResponse
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, generate_latest
 from psycopg import Error as ErrorBaseDatos
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .config import Config
 from .observabilidad import MetricasHTTP, configurar_logs, configurar_trazas
-from .repositorio import Conflicto, NoEncontrado, Repositorio, SinLugares
+from .repositorio import Conflicto, Limite, NoActiva, NoEncontrado, Repositorio, SinLugares
 
 log = logging.getLogger("svc-reservaciones")
 
 RUTAS_SIN_LOG = ("/health", "/health/vivo", "/metrics")
+MAXIMO_BOLETOS = 10        # por compra; el mismo límite que ordenes.cantidad en la base
+
+Seccion = Literal["VIP", "Preferente", "General"]
 
 
 # ── Modelos ──────────────────────────────────────────────────────────
+class Linea(BaseModel):
+    seccion: Seccion
+    cantidad: int = Field(ge=1, le=MAXIMO_BOLETOS, description="Boletos de esa sección")
+
+
+def pares(lineas: list[Linea]) -> list[tuple[str, int]]:
+    """[(sección, cantidad)], sumando las secciones repetidas."""
+    total: dict[str, int] = {}
+    for linea in lineas:
+        total[linea.seccion] = total.get(linea.seccion, 0) + linea.cantidad
+    return list(total.items())
+
+
 class NuevaReservacion(BaseModel):
+    """Una sección (seccion + cantidad) o varias (secciones)."""
     evento_id: int = Field(gt=0)
-    seccion: Literal["VIP", "Preferente", "General"]
-    cantidad: int = Field(ge=1, le=10, description="Boletos (1 a 10)")
     sesion: str = Field(min_length=8, max_length=100, description="Identificador del carrito (cookie del frontend)")
+    seccion: Seccion | None = None
+    cantidad: int | None = Field(default=None, ge=1, le=MAXIMO_BOLETOS)
+    secciones: list[Linea] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def una_o_varias(self):
+        if self.seccion is not None or self.cantidad is not None:
+            if self.seccion is None or self.cantidad is None or self.secciones:
+                raise ValueError("Usa seccion + cantidad, o secciones, pero no las dos")
+            self.secciones = [Linea(seccion=self.seccion, cantidad=self.cantidad)]
+        if not self.secciones:
+            raise ValueError("Indica al menos una sección")
+        if sum(linea.cantidad for linea in self.secciones) > MAXIMO_BOLETOS:
+            raise ValueError(f"Máximo {MAXIMO_BOLETOS} boletos por compra")
+        return self
+
+
+class MasLugares(BaseModel):
+    secciones: list[Linea] = Field(min_length=1, max_length=10)
 
 
 class AsientoReservado(BaseModel):
@@ -176,8 +217,17 @@ def crear_app(config: Config | None = None, repositorio=None) -> FastAPI:
 
     @app.exception_handler(SinLugares)
     async def sin_lugares(request: Request, error: SinLugares):
-        return JSONResponse({"detail": "No hay suficientes lugares en esa sección",
-                             "disponibles": error.disponibles}, status_code=409)
+        return JSONResponse({"detail": "No hay suficientes lugares en esa sección", "motivo": "sin_lugares",
+                             "seccion": error.seccion, "disponibles": error.disponibles}, status_code=409)
+
+    @app.exception_handler(NoActiva)
+    async def no_activa(request: Request, error: NoActiva):
+        return JSONResponse({"detail": str(error), "motivo": error.motivo}, status_code=409)
+
+    @app.exception_handler(Limite)
+    async def limite(request: Request, error: Limite):
+        return JSONResponse({"detail": str(error), "motivo": "limite", "maximo": error.maximo,
+                             "apartados": error.apartados}, status_code=409)
 
     @app.exception_handler(Conflicto)
     async def conflicto(request: Request, error: Conflicto):
@@ -194,24 +244,46 @@ def crear_app(config: Config | None = None, repositorio=None) -> FastAPI:
     @api.post("/reservaciones", response_model=Reservacion, status_code=201,
               summary="Aparta los mejores lugares disponibles de una sección")
     def crear_reservacion(datos: NuevaReservacion):
+        lineas = pares(datos.secciones)
         try:
-            reservacion = repo.crear(datos.evento_id, datos.seccion, datos.cantidad,
-                                     datos.sesion, config.reserva_minutos)
+            reservacion = repo.crear(datos.evento_id, lineas, datos.sesion, config.reserva_minutos)
         except SinLugares as error:
             negocio.intentos.labels(resultado="sin_lugares").inc()
             log.warning("Sin lugares suficientes", extra={"datos": {
-                "evento_id": datos.evento_id, "seccion": datos.seccion,
-                "pedidos": datos.cantidad, "disponibles": error.disponibles,
+                "evento_id": datos.evento_id, "seccion": error.seccion,
+                "secciones": dict(lineas), "disponibles": error.disponibles,
             }})
             raise
         except NoEncontrado:
             negocio.intentos.labels(resultado="evento_no_encontrado").inc()
             raise
         negocio.intentos.labels(resultado="creada").inc()
-        negocio.boletos.labels(evento_id=str(datos.evento_id), seccion=datos.seccion).inc(datos.cantidad)
+        for seccion, cantidad in lineas:
+            negocio.boletos.labels(evento_id=str(datos.evento_id), seccion=seccion).inc(cantidad)
         log.info("Reservación creada", extra={"datos": {
             "reservacion_id": str(reservacion["id"]), "evento_id": datos.evento_id,
-            "seccion": datos.seccion, "cantidad": datos.cantidad,
+            "secciones": dict(lineas), "cantidad": reservacion["cantidad"],
+        }})
+        return reservacion
+
+    @api.post("/reservaciones/{reservacion_id}/asientos", response_model=Reservacion,
+              summary="Agrega lugares al mismo carrito, con su misma hora de vencimiento")
+    def agregar_lugares(reservacion_id: UUID, datos: MasLugares):
+        lineas = pares(datos.secciones)
+        try:
+            reservacion = repo.agregar(reservacion_id, lineas, MAXIMO_BOLETOS)
+        except SinLugares as error:
+            negocio.intentos.labels(resultado="sin_lugares").inc()
+            log.warning("Sin lugares suficientes", extra={"datos": {
+                "reservacion_id": str(reservacion_id), "seccion": error.seccion,
+                "secciones": dict(lineas), "disponibles": error.disponibles,
+            }})
+            raise
+        for seccion, cantidad in lineas:
+            negocio.boletos.labels(evento_id=str(reservacion["evento_id"]), seccion=seccion).inc(cantidad)
+        log.info("Lugares agregados al carrito", extra={"datos": {
+            "reservacion_id": str(reservacion_id), "secciones": dict(lineas),
+            "cantidad": reservacion["cantidad"],
         }})
         return reservacion
 
