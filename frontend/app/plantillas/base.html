@@ -68,6 +68,14 @@
       </div>
     </div>
   </footer>
+  <script>
+    // "Hasta las HH:MM" del carrito, en la hora de esta computadora: ahora +
+    // los segundos que quedan según el servidor (así coincide con el reloj).
+    document.querySelectorAll("[data-vence]").forEach(function (el) {
+      var fin = new Date(Date.now() + Number(el.dataset.vence) * 1000);
+      el.textContent = String(fin.getHours()).padStart(2, "0") + ":" + String(fin.getMinutes()).padStart(2, "0");
+    });
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

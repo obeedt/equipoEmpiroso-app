@@ -22,7 +22,7 @@ import time
 import unicodedata
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -226,6 +226,16 @@ def crear_app(config: Config | None = None, transporte=None) -> FastAPI:
                 "cantidad": sum(p["cantidad"] for p in partes), "total": str(total),
                 "asientos": [a for p in partes for a in p["asientos"]]}
 
+    def segundos_restantes(r: dict) -> int:
+        """Los calcula svc-reservaciones con el reloj de PostgreSQL. El reloj del
+        carrito cuenta desde este número y no compara expira_en con la hora del
+        navegador: si el clúster y la computadora de quien compra no tienen la
+        misma hora, el carrito no aparece vencido antes de tiempo."""
+        if r.get("segundos_restantes") is not None:
+            return max(0, int(r["segundos_restantes"]))
+        vence = datetime.fromisoformat(str(r["expira_en"]))       # respaldo: reloj del frontend
+        return max(0, int((vence - datetime.now(timezone.utc)).total_seconds()))
+
     def estado_carrito(request: Request) -> tuple[dict | None, dict | None]:
         """(carrito activo, carrito vencido). El vencido sirve para avisar
         "tiempo excedido" en vez de mostrar un carrito vacío sin explicación."""
@@ -241,6 +251,7 @@ def crear_app(config: Config | None = None, transporte=None) -> FastAPI:
                 vencida = r
         if activas:
             return juntar(activas, expira_en=min(r["expira_en"] for r in activas),
+                          segundos_restantes=min(segundos_restantes(r) for r in activas),
                           ids=[r["id"] for r in activas]), None
         return None, vencida
 

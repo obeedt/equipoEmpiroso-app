@@ -36,7 +36,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-57 pruebas en total (10 + 15 + 12 + 20), sin base de datos ni otros servicios.
+71 pruebas en total (svc-eventos 10 + svc-reservaciones 22 + svc-ordenes 12 + frontend 27), sin base de datos ni otros servicios.
 
 ## Flujo
 

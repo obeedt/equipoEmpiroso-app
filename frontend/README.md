@@ -23,9 +23,16 @@ En el clúster: **http://tienda.100.103.221.107.nip.io** (desde la tailnet).
 El carrito vive en dos cookies: `sesion` (identifica el navegador) y
 `reservacion` (el id de su reservación). Todas las pestañas del mismo navegador
 comparten el carrito: apartar en otra pestaña **suma** boletos (otros asientos,
-porque los ya apartados siguen bloqueados) y el reloj es uno solo. Al llegar a
+porque los ya apartados siguen bloqueados) y el reloj es uno solo: agregar boletos **no lo reinicia**. Al llegar a
 cero, la página avisa "Tiempo excedido" sin recargarse, así nunca muestra el
 reloj de otra compra.
+
+El reloj cuenta desde `segundos_restantes`, que calcula PostgreSQL con su propia
+hora, y no compara `expira_en` con la hora de la computadora de quien compra. Si
+las dos horas no coinciden, el carrito no aparece vencido antes de tiempo. Eso
+pasó el 3 dic: al despertar la laptop, k8s-w1 iba 20 min atrasado y los carritos
+se veían vencidos al instante. "Hasta las HH:MM" también se calcula en el
+navegador a partir de esos segundos.
 
 ## Trazas y errores
 

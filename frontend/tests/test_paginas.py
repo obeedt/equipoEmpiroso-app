@@ -177,6 +177,20 @@ def test_apartar_otra_vez_agrega_al_mismo_carrito(cliente, servicios):
     assert len({a["id"] for a in reservacion["asientos"]}) == 4      # los nuevos son otros lugares
     assert "Tus 4 boletos" in cliente.get("/carrito").text
 
+    # Agregar no reinicia el reloj: la página usa lo que queda, no 10 minutos nuevos
+    reservacion["segundos_restantes"] = 371
+    assert 'data-segundos="371"' in cliente.get("/carrito").text
+    assert 'data-vence="371"' in cliente.get("/evento/1").text
+
+
+def test_reloj_del_carrito_con_la_hora_del_servidor(cliente):
+    """El simulador tiene expira_en en el pasado (18 nov 2026), como un clúster
+    con la hora atrasada; con 600 s restantes el carrito debe contar 10:00."""
+    comprar(cliente)
+    carrito = cliente.get("/carrito").text
+    assert 'data-segundos="600"' in carrito and ">10:00</span>" in carrito
+    assert "data-expira" not in carrito
+
 
 def test_el_carrito_es_de_un_solo_concierto(cliente):
     comprar(cliente)

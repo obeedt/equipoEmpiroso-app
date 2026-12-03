@@ -69,8 +69,8 @@
 
     <aside class="caja pegajosa" aria-labelledby="t-pagar">
       <div class="reloj" id="caja-reloj">
-        <small>Tus lugares están apartados hasta las {{ reservacion.expira_en | hora }}</small>
-        <span class="tiempo" id="reloj" data-expira="{{ reservacion.expira_en }}" role="timer" aria-live="off">10:00</span>
+        <small>Tus lugares están apartados hasta las <span data-vence="{{ reservacion.segundos_restantes }}">{{ reservacion.expira_en | hora }}</span></small>
+        <span class="tiempo" id="reloj" data-segundos="{{ reservacion.segundos_restantes }}" role="timer" aria-live="off">{{ "%02d:%02d" | format(reservacion.segundos_restantes // 60, reservacion.segundos_restantes % 60) }}</span>
         <small>minutos para pagar</small>
       </div>
       <div id="pago">
@@ -98,9 +98,13 @@
     // Cuenta regresiva del carrito. Al llegar a cero NO se recarga la página:
     // se avisa "tiempo excedido" aquí mismo y se quita el formulario de pago,
     // así nunca aparece el reloj de otra compra.
+    // Cuenta desde los segundos que quedan según el servidor (data-segundos),
+    // no desde la hora de vencimiento: si el reloj de esta computadora y el
+    // del clúster no coinciden, el carrito no se ve vencido antes de tiempo.
+    // Agregar boletos no reinicia la cuenta: el servidor manda lo que queda.
     (function () {
       var reloj = document.getElementById("reloj");
-      var fin = new Date(reloj.dataset.expira).getTime();
+      var fin = Date.now() + Number(reloj.dataset.segundos) * 1000;
       function vencer() {
         document.getElementById("caja-reloj").hidden = true;
         document.getElementById("pago").hidden = true;

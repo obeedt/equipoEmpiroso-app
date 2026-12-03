@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 
 from tests.conftest import RepositorioFalso, crear_cliente, pedido
@@ -66,6 +68,18 @@ def test_agregar_lugares_al_mismo_carrito(cliente):
     assert datos["expira_en"] == creada["expira_en"]   # la misma hora para todo el carrito
     ids = [a["id"] for a in datos["asientos"]]
     assert len(set(ids)) == 4                           # los nuevos son otros lugares
+
+
+def test_agregar_no_reinicia_el_reloj(cliente, repo):
+    """Agregar boletos no da 10 minutos nuevos: el carrito sigue con su reloj."""
+    creada = cliente.post("/reservaciones", json=pedido(cantidad=2)).json()
+    assert 595 <= creada["segundos_restantes"] <= 600
+    # Pasan 4 minutos
+    repo.reservaciones[next(iter(repo.reservaciones))]["expira_en"] -= timedelta(minutes=4)
+    r = cliente.post(f"/reservaciones/{creada['id']}/asientos",
+                     json={"secciones": [{"seccion": "Preferente", "cantidad": 1}]}).json()
+    assert 355 <= r["segundos_restantes"] <= 360
+    assert 355 <= cliente.get(f"/reservaciones/{creada['id']}").json()["segundos_restantes"] <= 360
 
 
 def test_agregar_respeta_el_maximo_de_10(cliente):

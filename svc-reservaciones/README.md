@@ -11,8 +11,8 @@ Imagen: `docker.io/obeedt/devops-reservaciones:<SHA corto del commit>`
 
 | Método y ruta | Qué hace | Respuestas |
 |---|---|---|
-| `POST /reservaciones` | Aparta lugares. Cuerpo: `evento_id`, `sesion` y `secciones` (`[{"seccion": "VIP", "cantidad": 2}, …]`, máximo 10 boletos en total); también acepta una sola `seccion` + `cantidad` | `201` con los asientos, el total y `expira_en` · `404` evento · `409` sin lugares (dice la sección y cuántos quedan) · `422` datos inválidos |
-| `POST /reservaciones/{id}/asientos` | Agrega lugares al mismo carrito. Cuerpo: `secciones`. Vencen a la misma hora que los que ya tiene | `200` con la reservación completa · `409` sin lugares, `motivo` `expirada`/`cancelada`/`confirmada`, o `limite` si pasaría de 10 |
+| `POST /reservaciones` | Aparta lugares. Cuerpo: `evento_id`, `sesion` y `secciones` (`[{"seccion": "VIP", "cantidad": 2}, …]`, máximo 10 boletos en total); también acepta una sola `seccion` + `cantidad` | `201` con los asientos, el total, `expira_en` y `segundos_restantes` (según el reloj de PostgreSQL) · `404` evento · `409` sin lugares (dice la sección y cuántos quedan) · `422` datos inválidos |
+| `POST /reservaciones/{id}/asientos` | Agrega lugares al mismo carrito. Cuerpo: `secciones`. Vencen a la misma hora que los que ya tiene: el reloj **no se reinicia** | `200` con la reservación completa · `409` sin lugares, `motivo` `expirada`/`cancelada`/`confirmada`, o `limite` si pasaría de 10 |
 | `GET /reservaciones/{id}` | Consulta una reservación con sus asientos | `200` · `404` |
 | `DELETE /reservaciones/{id}` | La cancela y libera sus asientos | `200` con los asientos liberados · `409` si ya se pagó |
 | `GET /health`, `/health/vivo`, `/metrics`, `/docs` | Igual que en todos los servicios | |

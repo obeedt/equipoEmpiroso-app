@@ -64,7 +64,7 @@
       {% if error %}<div class="mensaje error" role="alert">{{ icono("alerta") }}<span>{{ error }}</span></div>{% endif %}
       {% if mismo_carrito %}
       <div class="mensaje info">{{ icono("boleto") }}<span>Ya tienes {{ carrito.cantidad }} boleto{{ "s" if carrito.cantidad != 1 }}
-        apartado{{ "s" if carrito.cantidad != 1 }} de este concierto hasta las {{ carrito.expira_en | hora }}.
+        apartado{{ "s" if carrito.cantidad != 1 }} de este concierto hasta las <span data-vence="{{ carrito.segundos_restantes }}">{{ carrito.expira_en | hora }}</span>.
         {% if maximo > 0 %}Lo que elijas aquí se suma a <a href="/carrito">tu carrito</a>.{% else %}Llegaste al máximo de 10: <a href="/carrito">ve a pagar</a>.{% endif %}</span></div>
       {% elif otro_evento %}
       <div class="mensaje info">{{ icono("boleto") }}<span>Tienes boletos apartados de {{ otro_evento.artista }}.
@@ -104,7 +104,7 @@
         <p class="aviso-boletos" id="aviso-maximo" role="status" hidden></p>
         <button class="boton grande boton-negro" type="submit" id="apartar"{% if bloqueado %} disabled{% endif %}>
           {{ "Agregar a mi carrito" if mismo_carrito else "Apartar los mejores lugares" }}</button>
-        <p class="nota">{{ icono("reloj") }}<span>{% if mismo_carrito %}Los lugares nuevos vencen a la misma hora que tu carrito: {{ carrito.expira_en | hora }}.{% else %}Los lugares quedan apartados 10 minutos mientras pagas.{% endif %}</span></p>
+        <p class="nota">{{ icono("reloj") }}<span>{% if mismo_carrito %}Los lugares nuevos vencen a la misma hora que tu carrito: <span data-vence="{{ carrito.segundos_restantes }}">{{ carrito.expira_en | hora }}</span>.{% else %}Los lugares quedan apartados 10 minutos mientras pagas.{% endif %}</span></p>
       </form>
       {% endif %}
     </aside>

@@ -1,4 +1,5 @@
 """Pruebas sin base de datos: un repositorio falso, en memoria, reemplaza a PostgreSQL."""
+import math
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -52,6 +53,7 @@ class RepositorioFalso:
         r["cantidad"] = len(r["asientos"])
         r["total"] = sum((a["precio"] for a in r["asientos"]), Decimal("0"))
         r["seccion"] = r["asientos"][0]["seccion"] if r["asientos"] else None
+        r["segundos_restantes"] = max(0, math.ceil((r["expira_en"] - datetime.now(timezone.utc)).total_seconds()))
         return r
 
     def crear(self, evento_id, secciones, sesion, minutos):
@@ -78,7 +80,7 @@ class RepositorioFalso:
     def obtener(self, reservacion_id):
         if reservacion_id not in self.reservaciones:
             raise NoEncontrado("Reservación no encontrada")
-        return self.reservaciones[reservacion_id]
+        return self._resumir(self.reservaciones[reservacion_id])
 
     def cancelar(self, reservacion_id):
         r = self.obtener(reservacion_id)

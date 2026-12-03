@@ -106,6 +106,7 @@ class Reservacion(BaseModel):
     cantidad: int
     total: Decimal
     expira_en: datetime
+    segundos_restantes: int     # según el reloj de PostgreSQL; 0 si ya venció
     creada_en: datetime
     asientos: list[AsientoReservado]
 

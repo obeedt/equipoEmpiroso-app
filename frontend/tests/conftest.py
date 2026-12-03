@@ -74,7 +74,7 @@ class ServiciosFalsos:
                                        "numero": self.siguiente_asiento, "precio": PRECIOS[s["seccion"]]})
                 if r is None:
                     r = {"id": str(uuid.uuid4()), "evento_id": datos["evento_id"], "sesion": datos["sesion"],
-                         "estado": "activa", "expira_en": "2026-11-18T13:22:00-06:00",
+                         "estado": "activa", "expira_en": "2026-11-18T13:22:00-06:00", "segundos_restantes": 600,
                          "creada_en": "2026-11-18T13:12:00-06:00", "asientos": []}
                     self.reservaciones[r["id"]] = r
                 r["asientos"].extend(nuevos)

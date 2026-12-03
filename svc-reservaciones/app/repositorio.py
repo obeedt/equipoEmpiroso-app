@@ -10,6 +10,11 @@ Sigue el "contrato de datos" del repo GitOps (tienda/README.md):
     lugares vencen a la misma hora (la de la reservación) y se pagan juntos
     en una sola orden.
   - svc-reservaciones solo escribe en "reservaciones" y "asientos".
+  - segundos_restantes lo calcula PostgreSQL con su propio reloj. La página
+    del carrito cuenta hacia atrás desde ese número, no desde expira_en: si
+    la hora del navegador y la del clúster no coinciden (p. ej. al despertar
+    las VMs de una laptop suspendida), el carrito no aparece vencido antes
+    de tiempo.
 """
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -55,7 +60,8 @@ SQL_EVENTO_ACTIVO = "SELECT id FROM eventos WHERE id = %(evento_id)s AND activo"
 SQL_NUEVA_RESERVACION = """
 INSERT INTO reservaciones (evento_id, sesion, expira_en)
 VALUES (%(evento_id)s, %(sesion)s, now() + make_interval(mins => %(minutos)s))
-RETURNING id, evento_id, sesion, estado, expira_en, creada_en
+RETURNING id, evento_id, sesion, estado, expira_en, creada_en,
+          greatest(0, ceil(extract(epoch FROM expira_en - now())))::int AS segundos_restantes
 """
 
 # Los ids van de los mejores lugares a los peores (02-datos.sql)
@@ -77,6 +83,7 @@ RETURNING a.id, a.seccion, a.fila, a.numero, a.precio
 
 SQL_RESERVACION = """
 SELECT id, evento_id, sesion, expira_en, creada_en,
+       greatest(0, ceil(extract(epoch FROM expira_en - now())))::int AS segundos_restantes,
        CASE WHEN estado = 'activa' AND expira_en <= now() THEN 'expirada' ELSE estado END AS estado
 FROM reservaciones
 WHERE id = %(id)s
