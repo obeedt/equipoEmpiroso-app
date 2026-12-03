@@ -202,10 +202,11 @@ main { display: block; }
 .mosaico .principal .cartel .nombre { font-size: clamp(2.6rem, 7vw, 5rem); }
 .mosaico .pie { padding: 12px 16px 14px; font-size: .9rem; font-weight: 500; }
 .mosaico .pie strong { display: block; font-family: var(--letra-titulo); font-weight: 400; font-size: 1.1rem; }
+/* La información va en blanco, como en las demás tarjetas; el precio en amarillo para que resalte */
 .mosaico .principal .pie { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
-                           background: var(--amarillo); }
+                           background: var(--blanco); }
 .mosaico .principal .desde { font-family: var(--letra-titulo); font-size: clamp(1.5rem, 3vw, 2.2rem); line-height: 1;
-                             background: var(--blanco); border: var(--borde); border-radius: 12px; padding: 6px 12px; }
+                             background: var(--amarillo); border: var(--borde); border-radius: 12px; padding: 6px 12px; }
 @media (min-width: 900px) {
   .mosaico { grid-template-columns: 2fr 1fr 1fr; grid-template-rows: auto auto; }
   .mosaico .principal { grid-column: 1; grid-row: 1 / span 2; }
